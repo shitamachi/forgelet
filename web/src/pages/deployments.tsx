@@ -60,6 +60,7 @@ export default function Deployments() {
               awaiting_merge: '等待合并',
               delivered: '等待部署',
               deployed: '已部署',
+              degraded: '部署健康异常',
               superseded: '已被替代',
               conflict: '发布冲突',
               cancelled: '已取消',
@@ -109,6 +110,15 @@ export default function Deployments() {
                     </td>
                     <td>
                       <Status state={d.state} />
+                      {d.observation?.reason && (
+                        <div className="row-secondary">
+                          {d.observation.pending
+                            ? '观测更新中'
+                            : d.observation.scaled_to_zero
+                              ? '已应用 · 保持 0 副本'
+                              : d.observation.reason}
+                        </div>
+                      )}
                       {d.error && (
                         <div className="row-error" title={d.error}>
                           {d.error}

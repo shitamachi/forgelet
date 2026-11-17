@@ -42,6 +42,22 @@ https.createServer({key:fs.readFileSync('/tls/tls.key'),cert:fs.readFileSync('/t
     let body={};try{const data=Buffer.concat(chunks);if(data.length)body=JSON.parse(data);}catch{return send({error:'json'},400);}
     try {
       if(u.pathname==='/healthz')return send({ok:true});
+      if(u.pathname==='/workload-only' && req.method==='POST') {
+        const old=exists('refs/heads/main');
+        const manifest={apiVersion:'kustomize.config.k8s.io/v1beta1',kind:'Kustomization',resources:['workloads.json']};
+        const tr=tree(old,[{path:'apps/kustomization.yaml',content:JSON.stringify(manifest)},{path:'apps/workloads.json',content:JSON.stringify(body)}]);
+        const sha=git(['commit-tree',tr,'-p',old],{input:'manage independently versioned workloads directly\n'});
+        git(['update-ref','refs/heads/main',sha,old]);return send({sha});
+      }
+      if(u.pathname==='/workload-scale' && req.method==='POST') {
+        if(![0,1].includes(body.replicas))return send({},400);
+        const old=exists('refs/heads/main');
+        const workloads=JSON.parse(git(['show',old+':apps/workloads.json']));
+        workloads.items.find(x=>x.kind==='Deployment'&&x.metadata.name==='phase3-app').spec.replicas=body.replicas;
+        const tr=tree(old,[{path:'apps/workloads.json',content:JSON.stringify(workloads)}]);
+        const sha=git(['commit-tree',tr,'-p',old],{input:'set explicit application replicas\n'});
+        git(['update-ref','refs/heads/main',sha,old]);return send({sha});
+      }
       if(u.pathname==='/image-only' && req.method==='POST') {
         const old=exists('refs/heads/main');
         const tr=tree(old,[{path:'apps/deployment.yaml',content:JSON.stringify(body)}]);

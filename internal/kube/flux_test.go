@@ -39,21 +39,24 @@ func TestFluxRequiresCurrentSourceInventoryAndApplicationHealth(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name       string
-		change     func(*unstructured.Unstructured, *unstructured.Unstructured, *appsv1.Deployment)
-		ready, err bool
+		name                string
+		change              func(*unstructured.Unstructured, *unstructured.Unstructured, *appsv1.Deployment)
+		ready, err, pending bool
 	}{
 		{name: "current and healthy", ready: true},
 		{name: "wrong directory", err: true, change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) { set(k, "./other", "spec", "path") }},
 		{name: "normalized directory", ready: true, change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) { set(k, "./", "spec", "path") }},
-		{name: "old Flux generation", change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) {
+		{name: "old Flux generation", pending: true, change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) {
 			set(k, int64(1), "status", "observedGeneration")
 		}},
 		{name: "suspended", change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) { set(k, true, "spec", "suspend") }},
-		{name: "reconciling", change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) {
+		{name: "reconciling", pending: true, change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) {
 			set(k, append(ready, map[string]any{"type": "Reconciling", "status": "True"}), "status", "conditions")
 		}},
-		{name: "source revision differs", change: func(_, s *unstructured.Unstructured, _ *appsv1.Deployment) {
+		{name: "Ready false precedes Reconciling", pending: true, change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) {
+			set(k, []any{map[string]any{"type": "Ready", "status": "False", "reason": "Progressing"}, map[string]any{"type": "Reconciling", "status": "True"}}, "status", "conditions")
+		}},
+		{name: "source revision differs", pending: true, change: func(_, s *unstructured.Unstructured, _ *appsv1.Deployment) {
 			set(s, "main@sha1:"+strings.Repeat("c", 40), "status", "artifact", "revision")
 		}},
 		{name: "wrong repository", err: true, change: func(_, s *unstructured.Unstructured, _ *appsv1.Deployment) {
@@ -63,13 +66,24 @@ func TestFluxRequiresCurrentSourceInventoryAndApplicationHealth(t *testing.T) {
 		{name: "unrelated deployment", change: func(k, _ *unstructured.Unstructured, _ *appsv1.Deployment) {
 			unstructured.RemoveNestedField(k.Object, "status", "inventory")
 		}},
-		{name: "old deployment generation", change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) { d.Status.ObservedGeneration-- }},
+		{name: "old deployment generation", pending: true, change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) { d.Status.ObservedGeneration-- }},
 		{name: "old replica still serving", change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) { d.Status.UpdatedReplicas = 0 }},
 		{name: "not ready", change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) { d.Status.ReadyReplicas = 0 }},
 		{name: "missing container", err: true, change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) {
 			d.Spec.Template.Spec.Containers[0].Name = "other"
 		}},
-		{name: "scaled to zero", change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) { n := int32(0); d.Spec.Replicas = &n }},
+		{name: "terminating replicas", change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) {
+			n := int32(1)
+			d.Status.TerminatingReplicas = &n
+		}},
+		{name: "scaled to zero", ready: true, change: func(_, _ *unstructured.Unstructured, d *appsv1.Deployment) {
+			n := int32(0)
+			d.Spec.Replicas = &n
+			d.Status.Replicas = 0
+			d.Status.UpdatedReplicas = 0
+			d.Status.ReadyReplicas = 0
+			d.Status.AvailableReplicas = 0
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k, source, d := k.DeepCopy(), source.DeepCopy(), d.DeepCopy()
@@ -78,7 +92,13 @@ func TestFluxRequiresCurrentSourceInventoryAndApplicationHealth(t *testing.T) {
 			}
 			observer := FluxObserver{Dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), k, source), Client: fake.NewClientset(d)}
 			got, err := observer.Observe(t.Context(), target)
-			if (err != nil) != tc.err || got.Ready != tc.ready || got.Revision != revision {
+			if tc.name == "scaled to zero" && !got.ScaledToZero {
+				t.Fatal("scaled-to-zero intent not reported", got)
+			}
+			if !tc.err && !tc.ready && got.Reason == "" {
+				t.Fatal("missing observation diagnosis", got)
+			}
+			if (err != nil) != tc.err || got.Ready != tc.ready || got.Revision != revision || got.Pending != tc.pending {
 				t.Fatalf("observation=%+v err=%v", got, err)
 			}
 		})

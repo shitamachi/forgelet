@@ -1,3 +1,5 @@
+ARG BUILDPLATFORM
+
 FROM node:24.14.0-bookworm-slim AS web-build
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./

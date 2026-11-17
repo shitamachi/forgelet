@@ -186,9 +186,10 @@ build-args 会进入构建参数，不能用来传秘密。builder 所需的 use
 
 deploy 只接受管理员登记的 source repository/ref，事件限 push 或 forgelet workflow_dispatch；PR 不能提交部署。
 step 成功表示持久化意图，整个 run 成功后才写 Git；不在 step 内等待部署，避免占用执行 Pod。
-仅修改登记 Kustomization YAML 的一个 images 条目，direct 使用非强推更新，pr 等实际 merge SHA。
-查询 `/api/deployments/{id}` 区分 queued/preparing/awaiting_merge/delivered/deployed/superseded/conflict/cancelled；
-只有 Flux 来源、实际 Git revision 和应用 Deployment 的 digest/健康都匹配才标 deployed。
+默认修改登记 Kustomization YAML 的一个 images 条目；设置 `workload_path` 后，只修改该目录内 YAML/JSON 文件中精确 namespace/Deployment/container 的 image，支持多文档和 List，不更新其他容器或 workload。direct 使用非强推更新，pr 等实际 merge SHA。
+查询 `/api/deployments/{id}` 区分 queued/preparing/awaiting_merge/delivered/deployed/degraded/superseded/conflict/cancelled；
+只有 Flux 来源、实际 Git revision 和应用 Deployment 的 digest/健康都匹配才标 deployed；期望0副本且实际全部停止也视为已应用，并明确显示暂停。已部署后的真实健康退化使用 degraded；短暂协调保留最后部署状态，持久化 observation 说明，并按30秒复查。永久清单配置错误进入 conflict，过期自动来源在改写前进入 superseded。
+管理员可对终态发布调用 `POST /api/deployments/{id}/redeliver`，使用当前登记配置创建可追溯、幂等的新记录；同一成功来源及镜像仓库保持，原记录不改写。来源已过期则拒绝；重新投递的精确镜像已在目标文件应用时只确认现有revision，不重复写入。
 回滚为新投递和新 revert commit，仅恢复前一个有效 digest，保留其他变更；没有前一个 digest 或当前镜像已被替换则拒绝。
 
 ## Secrets 与 vars

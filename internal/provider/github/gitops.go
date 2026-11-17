@@ -59,10 +59,10 @@ func (c *Client) Snapshot(ctx context.Context, t delivery.Target, revision strin
 		return result, err
 	}
 	var file contentEntry
-	if err := c.request(ctx, "GET", "/repos/"+t.Repository+"/contents/"+t.Path, url.Values{"ref": {revision}}, token, nil, &file); err != nil {
+	if err := c.request(ctx, "GET", "/repos/"+t.Repository+"/contents/"+t.ManifestPath(), url.Values{"ref": {revision}}, token, nil, &file); err != nil {
 		return result, err
 	}
-	if file.Type != "file" || file.Path != t.Path || file.Encoding != "base64" || file.Size > 256<<10 || !validSHA(commit.Tree.SHA) {
+	if file.Type != "file" || file.Path != t.ManifestPath() || file.Encoding != "base64" || file.Size > 256<<10 || !validSHA(commit.Tree.SHA) {
 		return result, fmt.Errorf("github: invalid GitOps manifest response")
 	}
 	data, err := base64.StdEncoding.DecodeString(file.Content)
@@ -94,7 +94,7 @@ func (c *Client) Prepare(ctx context.Context, r delivery.Record) (string, error)
 	var tree struct {
 		SHA string `json:"sha"`
 	}
-	body := map[string]any{"base_tree": parent.Tree.SHA, "tree": []map[string]string{{"path": r.Target.Path, "mode": "100644", "type": "blob", "content": string(r.Content)}}}
+	body := map[string]any{"base_tree": parent.Tree.SHA, "tree": []map[string]string{{"path": r.Target.ManifestPath(), "mode": "100644", "type": "blob", "content": string(r.Content)}}}
 	if err := c.request(ctx, "POST", base+"/git/trees", nil, token, body, &tree); err != nil {
 		return "", err
 	}
@@ -158,7 +158,7 @@ func (c *Client) Publish(ctx context.Context, r delivery.Record) (delivery.Publi
 			}
 			return delivery.Publication{Revision: r.Commit}, nil
 		}
-		if err := c.currentDeliverySource(ctx, r); err != nil {
+		if err := c.CheckSource(ctx, r); err != nil {
 			return result, err
 		}
 		err = c.request(ctx, "PATCH", base+"/git/refs/heads/"+r.Target.Branch, nil, token, map[string]any{"sha": r.Commit, "force": false}, nil)
@@ -173,7 +173,7 @@ func (c *Client) Publish(ctx context.Context, r delivery.Record) (delivery.Publi
 	branch := "forgelet/" + r.Target.Name + "/" + r.ID
 	head, err := c.head(ctx, r.Target, branch, token)
 	if isStatus(err, 404) {
-		if err := c.currentDeliverySource(ctx, r); err != nil {
+		if err := c.CheckSource(ctx, r); err != nil {
 			return result, err
 		}
 		err = c.request(ctx, "POST", base+"/git/refs", nil, token, map[string]string{"ref": "refs/heads/" + branch, "sha": r.Commit}, nil)
@@ -210,7 +210,7 @@ func (c *Client) Publish(ctx context.Context, r delivery.Record) (delivery.Publi
 		}
 		return delivery.Publication{PR: prs[0].Number, URL: prs[0].URL}, nil
 	}
-	if err := c.currentDeliverySource(ctx, r); err != nil {
+	if err := c.CheckSource(ctx, r); err != nil {
 		return result, err
 	}
 	var pr struct {
@@ -252,10 +252,11 @@ func (c *Client) PullRequest(ctx context.Context, r delivery.Record) (delivery.P
 	return delivery.PullRequest{Merged: pr.Merged, Closed: pr.State == "closed", Revision: pr.SHA}, nil
 }
 
-// Check immediately before a new remote publication, AFTER lost-ACK recovery.
+// CheckSource verifies a queued automatic source. Publish checks it again
+// immediately before a new remote publication, AFTER lost-ACK recovery.
 // GitOps updates remain non-forced; the serialized coordinator cannot publish
 // an older build after a newer source has deployed. Manual rollback is explicit.
-func (c *Client) currentDeliverySource(ctx context.Context, r delivery.Record) error {
+func (c *Client) CheckSource(ctx context.Context, r delivery.Record) error {
 	if r.RollbackOf != "" || r.Target.OnSuccess == nil {
 		return nil
 	}

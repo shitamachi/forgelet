@@ -67,11 +67,13 @@ type repository struct {
 	snap       Snapshot
 	published  int
 	publishErr error
+	sourceErr  error
 	pr         PullRequest
 	prErr      error
 	contains   bool
 }
 
+func (r *repository) CheckSource(context.Context, Record) error { return r.sourceErr }
 func (r *repository) Snapshot(context.Context, Target, string) (Snapshot, error) {
 	r.reads++
 	return r.snap, nil
@@ -146,7 +148,7 @@ func TestDeliveryWaitsForRunAndObservedRevisionHealth(t *testing.T) {
 	// A later reconciliation can report degradation; success is never latched.
 	o.observation.Ready = false
 	tick(t, c, 1)
-	if s.records[0].State != Delivered {
+	if s.records[0].State != Degraded {
 		t.Fatal("stale healthy state")
 	}
 	r.snap.Content = manifest("sha256:" + strings.Repeat("c", 64))

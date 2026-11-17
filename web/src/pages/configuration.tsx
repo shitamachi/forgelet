@@ -481,7 +481,7 @@ function Editor({
                   ) : (
                     <input
                       name={key}
-                      required={key !== 'git_url'}
+                      required={key !== 'git_url' && key !== 'workload_path'}
                       defaultValue={target?.[key] ?? targetDefaults[key] ?? ''}
                       type={key === 'installation_id' ? 'number' : 'text'}
                       min={key === 'installation_id' ? 1 : undefined}
@@ -555,9 +555,10 @@ const targetFields = [
   ['installation_id', 'Installation ID'],
   ['branch', 'GitOps 分支'],
   ['path', 'Kustomize 文件'],
+  ['workload_path', 'Deployment 文件（可选）'],
   ['mode', '交付方式'],
   ['image', '镜像地址'],
-  ['image_name', 'Kustomize image name'],
+  ['image_name', '镜像映射名称 / 原镜像仓库'],
   ['git_url', 'Git URL（可选）'],
   ['flux_namespace', 'Flux namespace'],
   ['kustomization', 'Kustomization 名称'],

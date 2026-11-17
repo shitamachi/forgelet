@@ -140,6 +140,8 @@ export const api = {
     (await request<Delivery[] | null>('/deployments', { signal })) ?? [],
   delivery: (id: string, signal?: AbortSignal) =>
     request<Delivery>(`/deployments/${part(id)}`, { signal }),
+  redeliver: (id: string) =>
+    request<Delivery>(`/deployments/${part(id)}/redeliver`, { method: 'POST', body: '{}' }),
   rollback: (id: string) =>
     request<Delivery>(`/deployments/${part(id)}/rollback`, { method: 'POST', body: '{}' }),
   events: async (signal?: AbortSignal) =>

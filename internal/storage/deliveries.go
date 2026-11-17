@@ -19,7 +19,7 @@ func (s *Store) EnqueueDelivery(ctx context.Context, r delivery.Record) (deliver
 			if err := json.Unmarshal(body, &result); err != nil {
 				return err
 			}
-			if result.RunID != r.RunID || result.JobID != r.JobID || result.Target.Name != r.Target.Name || result.Digest != r.Digest || result.RollbackOf != r.RollbackOf {
+			if result.RunID != r.RunID || result.JobID != r.JobID || result.Target.Name != r.Target.Name || result.Digest != r.Digest || result.RollbackOf != r.RollbackOf || result.RetryOf != r.RetryOf {
 				return ErrConflict
 			}
 			return nil
@@ -28,7 +28,7 @@ func (s *Store) EnqueueDelivery(ctx context.Context, r delivery.Record) (deliver
 			return err
 		}
 		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM deliveries WHERE state IN ('queued','preparing','awaiting_merge','delivered','deployed')").Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM deliveries WHERE state IN ('queued','preparing','awaiting_merge','delivered','deployed','degraded')").Scan(&count); err != nil {
 			return err
 		}
 		if count >= 1024 {
@@ -80,7 +80,7 @@ func (s *Store) GetDelivery(ctx context.Context, id string) (delivery.Record, er
 func (s *Store) Deliveries(ctx context.Context, active bool) ([]delivery.Record, error) {
 	query := "SELECT body FROM deliveries ORDER BY created_at DESC,id DESC LIMIT 100"
 	if active {
-		query = "SELECT body FROM deliveries WHERE state IN ('queued','preparing','awaiting_merge','delivered','deployed') ORDER BY created_at,id LIMIT 1024"
+		query = "SELECT body FROM deliveries WHERE state IN ('queued','preparing','awaiting_merge','delivered','deployed','degraded') ORDER BY created_at,id LIMIT 1024"
 	}
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {

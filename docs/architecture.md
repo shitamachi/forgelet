@@ -873,3 +873,14 @@ Windows 桌面端沿用同一租约协议，但 job 不在 Windows 账户下直�
 完整 act 快照还包含现有 `act.data_limit` 对应的磁盘预算（默认24GiB）。桌面在上报就绪前探测引擎所在 Docker 文件系统的实际可用空间，读取失败或不足预算不声明完整环境；不能用 macOS 外置盘剩余空间代替 VM 内可写空间。这是准入检查，不是共享宿主磁盘的配额或预留。
 
 2026-11-15交接修正：控制面首次接受portable容器job终态时，与Pod预约共用runner锁，并为同一设备的精确环境设置最多一个60秒租期的回接期限，供桌面清理与下一次轮询。后续poll的实际能力报告覆盖此临时状态；暂停立即跳过、超时恢复Pod回退、重复终态不续期。避免先完成的Mac job使其依赖job在清理间隙错误回退Pod；设备身份仍由实际grant决定。
+
+
+### 2026-11-18：发布目标与观测收敛
+
+Target.Path仍标识Flux Kustomization；可选workload_path冻结实际镜像文件，必须位于该Kustomize目录内。GitHub Snapshot/Prepare只读取和改写该精确文件；namespace、Deployment、container共同选择一个image，不扫描整个GitOps仓库，也不把同仓库的Controller/Worker统一发布。YAML多文档、List及JSON保留其他字段；JSON维持键顺序与数值字面量精度，别名、重复键、模糊身份和未知镜像仓库拒绝。原images映射模式继续使用。
+
+Queued自动来源先核对持久化run身份及当前分支，再读取GitOps；Publish在丢失ACK恢复之后仍复核来源，避免改变已发布副作用的恢复语义。清单解析/配置错误为终态conflict并释放target，网络错误继续退避。历史观测独立读取当前image，registry/digest变化可收敛为superseded；映射消失无法继续追踪时给出配置冲突，不保留无依据的deployed或无限重试。
+
+Observation随delivery JSON持久化revision、image、ready、pending、scaled_to_zero和reason。首次未就绪仍delivered；已部署后的实际退化为degraded，短暂Flux协调只更新pending说明并保留先前状态。下一次轮询在状态转换后计算，pending/degraded按30秒，稳定健康按120秒；期望0副本需实际副本全部为0且无terminating副本，再按已应用/保持停止显示。新增degraded沿用现有SQLite body/CAS和活跃记录查询、备份隔离，无schema迁移或新服务。
+
+管理员redeliver使用当前已验证Target创建新快照，ID由原记录与完整目标配置确定；仅允许同成功来源、同target名称和同artifact仓库，过期自动来源拒绝。重复调用返回同一新记录，原记录与失败历史保留；精确digest已经应用时确认实际GitOps head，不制造重复提交或rollout。回滚仍是新的预期digest保护投递，workload模式只还原所选容器。

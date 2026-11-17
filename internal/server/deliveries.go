@@ -100,3 +100,25 @@ func validateDeliveryConfig(cfg Config) error {
 	}
 	return nil
 }
+
+func (s *Server) redeliver(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Delivery == nil {
+		http.Error(w, "GitOps unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	s.tickMu.Lock()
+	defer s.tickMu.Unlock()
+	original, err := s.cfg.Delivery.Store.GetDelivery(r.Context(), chi.URLParam(r, "deploymentID"))
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	target, ok := s.target(original.Target.Name)
+	if !ok {
+		http.Error(w, "deployment target is no longer registered", http.StatusConflict)
+		return
+	}
+	item, err := s.cfg.Delivery.Redeliver(r.Context(), original.ID, target)
+	item.Content = nil
+	respond(w, item, err)
+}

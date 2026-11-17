@@ -1596,3 +1596,22 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **测试**。新增 `TestActBinariesFollowTheBackendIntoTheDistribution`：后端提供发行版内路径时优先使用，未提供时回落到 supervisor 旁的内置包；`internal/runner` 全部通过（Windows 与 Linux）。
 - **产物**。`dist/Forgelet Runner.exe` 89.7 MB，SHA256 `9a2566496795134138a7119c729a9331338d42dcca8f358af319d8cd0ba18e74`，设备自报版本 `v0.0.0-20261115113440-7f361f403a1b`（不带 `+dirty`）。
 - **过程说明**。为让任务先落在 Windows，临时暂停了 Mac 设备并在结束后恢复（`paused=false`）；测试后 WSL 内无残留沙箱容器，磁盘 98 GB 可用。
+
+## 2026-11-17：发布排队、镜像映射错误与等待部署排查（尚未修复）
+
+- **现场结论（23:26–23:34 CST）**。管理 API 共返回67条发布：收尾时9条queued、8条deployed、1条delivered、49条superseded；9条queued的来源run均已success。排队集中在Admin的8条与Tasks的新1条，CD阶段没有推进；磁盘准入正常。控制面镜像为`server@sha256:c7380228e5704a97cd9bfbeea2ad4c0ea6c736946949921594e41d95d7f49a15`。本轮仅进行线上只读核对，没有修改集群、管理配置、GitOps或发布历史。
+- **镜像配置已与投递约定脱节**。GitOps提交`f318f0569da69993ec1e0c9198c89f29b30d2b01`（11月9日09:34 CST）删除Admin Kustomization的`images`，镜像直接写入`deployment.json`。Tasks在11月15日的成功发布后，又被提交`b4d8d486a6380ff661229bd68493ba52b3ca6dc4`（当日21:49 CST）明确移除全局`images`，以`split/workloads.json`内各workload的digest为准。Forgelet的`delivery.Rewrite`目前只支持预登记的Kustomization `images`，两份当前文件均精确复现`target image mapping is missing`。Tasks现有Controller/Worker分别使用`95fd2bae…`与`54713487…`，后续投递必须明确各workload/container的发布范围，不能假设仍统一为一个digest。
+- **Admin队首失败阻塞后续发布**。最早queued为11月14日的`1a593b84…`（源码`44e66e52…`）；协调器先占用target，再进行镜像改写。缺少映射时仅记录Error并每30秒重试，状态一直queued，后续7条也无法推进。过期来源检查在Publish中，队首到不了该阶段，也无法转为superseded。最新queued `de2c8e12…` / 源码`cf4ad2e9…` / digest`85536542…`其实已经由GitOps提交`a0c6624b…`于当日23:10直接更新上线，现场Deployment为1/1且镜像完全一致；Forgelet记录仍queued。Tasks新run `ac6d0e77…` / 源码`a34afa56…`已成功，但delivery `ac699bbb…`的`60df5343…`没有部署，不能与Admin的已上线但记录未收敛混为一谈。
+- **旧发布与registry变更的收敛缺陷**。历史delivered/deployed记录也先调用Rewrite再判断是否已被替代；映射删除或`newName`偏离登记仓库时，记录只追加错误，保留旧状态反复重试。Admin旧`ff021d69…`、Tasks旧`36de3c77…`仍显示deployed并携带映射错误，已经无法代表现网镜像。API/Admin Web此前还存在`registry.shitamchi.com`与登记Zot仓库不一致；23:10的`a0c6624b…`已恢复这两个Kustomization的仓库映射，随后旧记录superseded，最新API `840f9cb8…`已deployed。24小时日志中有7327行包含缺映射错误、6649行包含仓库不一致错误（类别可重叠，单行可含多条投递错误），另有52行deadline错误；未将这些超时全部归因为映射重试。
+- **等待部署有两类原因**。ETL `4440db6d…`持续delivered：GitOps/Flux revision均为`eac78aa0…`且Ready/Healthy，实际镜像为期望`76222a4f…`，但原定replicas=0；FluxObserver显式要求replicas>0，因此不会确认deployed。另现场观察Login在23:30:35由deployed退回delivered，23:32:28自动恢复deployed；中间连续采样的Flux/source均Ready、revision一致，Deployment为1/1且镜像正确。代码可复现一次非就绪观测立即降级，且沿用降级前约120秒的轮询间隔；原始非就绪观测的具体门槛没有被持久化，不能据此断言Login服务发生故障或认定唯一触发原因。
+- **自动验证**。`go test -p=2 -race ./internal/delivery ./internal/kube`返回通过（缓存结果）。额外临时诊断测试用当前两份GitOps文件复现映射缺失、8条同target队列被队首永久错误阻塞、单次非就绪导致等待约120秒；连同现有Flux观测表驱动测试以`-race -count=1`通过（delivery 1.943s、kube 2.440s）。这些是现状复现，没有实现修复；诊断测试源码和日志保留在私有证据目录，仓库内临时测试文件已清理。本轮没有运行完整make verify或Testcontainers，也没有执行线上修复或业务发布验收。
+- **证据与后续**。只读API快照、GitOps文件与历史、workload镜像摘要、Flux/部署观测、24小时日志、诊断测试及原工作区diff保存在`/Volumes/Dev/forgelet-proofs/release-investigation-20261117`。修复待办见plan 15.9；保留原排队、失败和历史，不将调查或现状测试通过记成发布问题已修复。
+
+
+## 2026-11-18：发布收敛修复实现（验证与部署进行中）
+
+- **代码实现**。新增可选workload_path，只改登记namespace/Deployment/container的image，支持JSON、YAML多文档与List；保留独立worker、其他字段及JSON数值精度。默认Kustomization images模式保留。过期queued来源在读取GitOps前退出，永久清单错误进入conflict；丢失准备后读取响应时保留分支占用，发布丢失ACK恢复仍先核对远端副作用。
+- **恢复与观测**。redeliver使用当前配置创建幂等的新快照，来源run/digest及artifact仓库保持，原记录不变；精确镜像已应用时确认现有revision。新增degraded与持久化observation，0副本确认已应用并保持停止；临时Flux协调保留先前部署状态，条件顺序不影响判断，转换后按30秒复查。degraded纳入活跃查询、备份隔离与回滚，未新增schema或常驻服务。
+- **自动验证进度**。定向race回归通过，覆盖单容器/独立workload保护、JSON精度、队首错误、来源时效、重新投递、CAS/重启/恢复隔离及观测条件；完整make verify此前通过20项浏览器。远端main已从29a5835快进到线上基线535d7a9，保留其Windows更新和全部本地文档追加；修正新引入测试的硬编码amd64及未检查stdout错误，完整验证重新执行中。Testcontainers实际临时k3s已完成workload重新投递、原配置保持、重启、独立worker及0副本停止/恢复场景，原失败镜像/回滚/PR/自动来源流程仍在执行；尚不记作整组通过。
+- **测试构建修正**。Testcontainers使用的构建接口不会注入Dockerfile的BUILDPLATFORM，现显式声明并从实际Docker daemon读取OS/架构；首次构建失败与复查后中止的旧运行保留在证据记录，后续只以当前运行最终结果为准。
+- **部署准备**。当前Tasks Controller基线95fd2bae…已按相同digest复制到Zot，供单容器回滚；候选60df5343…核对源码a34afa56与linux/amd64。原Worker保持独立54713487…；已准备Admin/Tasks的精确workload路径，尚未更新线上控制面或目标配置。证据目录为`/Volumes/Dev/forgelet-proofs/release-fix-20261118`。

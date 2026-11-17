@@ -492,6 +492,7 @@ tbody tr:hover {
   background: #eaf7f1;
 }
 .status-failure,
+.status-degraded,
 .status-conflict,
 .status-timed_out,
 .status-interrupted {

@@ -391,7 +391,7 @@ func PrepareRestore(ctx context.Context, path string) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE events SET done=1,error='quarantined after backup restore; explicitly redeliver if safe' WHERE done=0"); err != nil {
 			return fmt.Errorf("quarantine restored events: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET state='cancelled',version=version+1,body=json_set(body,'$.state','cancelled','$.version',version+1,'$.error','quarantined after backup restore; inspect remote branches and PRs before redelivery') WHERE state IN ('queued','preparing','awaiting_merge','delivered','deployed')`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET state='cancelled',version=version+1,body=json_set(body,'$.state','cancelled','$.version',version+1,'$.error','quarantined after backup restore; inspect remote branches and PRs before redelivery') WHERE state IN ('queued','preparing','awaiting_merge','delivered','deployed','degraded')`); err != nil {
 			return fmt.Errorf("quarantine restored deliveries: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM metadata WHERE key='restore_required'"); err != nil {

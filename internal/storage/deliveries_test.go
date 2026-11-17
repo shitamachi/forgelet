@@ -30,12 +30,23 @@ func TestDeliveryPersistenceCASAndRestoreQuarantine(t *testing.T) {
 	if _, err := s.EnqueueDelivery(t.Context(), changed); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}
-	r.State = delivery.Preparing
+	changed = r
+	changed.RetryOf = "another"
+	if _, err := s.EnqueueDelivery(t.Context(), changed); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed redelivery identity", err)
+	}
+	r.State = delivery.Degraded
+	r.Observation = &delivery.Observation{Reason: "replicas not ready"}
+	r.RetryOf = "previous"
 	if err := s.SaveDelivery(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveDelivery(t.Context(), r); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale update accepted", err)
+	}
+	active, err := s.Deliveries(t.Context(), true)
+	if err != nil || len(active) != 1 || active[0].State != delivery.Degraded {
+		t.Fatal("degraded observation lost", active, err)
 	}
 	backup := filepath.Join(t.TempDir(), "restored.db")
 	if err := s.Backup(t.Context(), backup); err != nil {
@@ -50,7 +61,7 @@ func TestDeliveryPersistenceCASAndRestoreQuarantine(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	saved, err := s.GetDelivery(t.Context(), r.ID)
-	if err != nil || saved.State != delivery.Preparing || saved.Version != 2 || saved.SourceSHA != r.SourceSHA || saved.SourceInstallationID != 7 {
+	if err != nil || saved.State != delivery.Degraded || saved.RetryOf != "previous" || saved.Observation == nil || saved.Observation.Reason != "replicas not ready" || saved.Version != 2 || saved.SourceSHA != r.SourceSHA || saved.SourceInstallationID != 7 {
 		t.Fatal(saved, err)
 	}
 	if err := PrepareRestore(t.Context(), backup); err != nil {

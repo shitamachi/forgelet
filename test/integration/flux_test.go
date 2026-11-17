@@ -275,6 +275,69 @@ spec:
 			t.Fatal("image-only adoption changed existing runtime configuration")
 		}
 	})
+	t.Run("workload target redelivery adopts an applied digest and preserves an independent worker", func(t *testing.T) {
+		app, err := client.AppsV1().Deployments("forgelet").Get(ctx, "phase3-app", metav1.GetOptions{})
+		must(t, err)
+		worker := app.DeepCopy()
+		worker.Name = "phase3-worker"
+		worker.Spec.Selector.MatchLabels["app"] = "phase3-worker"
+		worker.Spec.Template.Labels["app"] = "phase3-worker"
+		workload := func(name string, spec any) map[string]any {
+			return map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]string{"name": name, "namespace": "forgelet"}, "spec": spec}
+		}
+		// The old mapping used the alias "app". Direct workload files contain actual
+		// immutable image references, including a separately managed worker.
+		app.Spec.Template.Spec.Containers[0].Image = image + "@" + goodDigest
+		worker.Spec.Template.Spec.Containers[0].Image = image + "@" + goodDigest
+		body, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": []any{workload("phase3-app", app.Spec), workload("phase3-worker", worker.Spec)}})
+		must(t, err)
+		js := `const https=require('https'),fs=require('fs');const r=https.request({hostname:'localhost',port:9443,path:process.argv[1],method:'POST',ca:fs.readFileSync('/tls/tls.crt')},s=>{s.pipe(process.stdout);s.on('end',()=>process.exit(s.statusCode===200?0:1));});r.on('error',()=>process.exit(1));r.end(process.argv[2]);`
+		clusterCommand(t, ctx, cluster, "kubectl", "exec", "-n", "forgelet", "git-fixture", "--", "node", "-e", js, "/workload-only", string(body))
+		restartServer(t, ctx, client, httpClient, endpoint)
+		waitFor(t, ctx, "old mapping becomes a terminal configuration conflict", func() bool { return read(good.ID).State == delivery.Conflict })
+		var config serverapi.Management
+		must(t, json.Unmarshal(request(t, "GET", "/api/management", nil, 200), &config))
+		config.Targets[0].WorkloadPath = "apps/workloads.json"
+		config.Targets[0].ImageName = image
+		request(t, "PUT", "/api/management", config, 200)
+		var retry delivery.Record
+		must(t, json.Unmarshal(request(t, "POST", "/api/deployments/"+good.ID+"/redeliver", nil, 200), &retry))
+		restartServer(t, ctx, client, httpClient, endpoint)
+		waitFor(t, ctx, "redelivery survives restart and observes the actual applied digest", func() bool { return read(retry.ID).State == delivery.Deployed })
+		var again delivery.Record
+		must(t, json.Unmarshal(request(t, "POST", "/api/deployments/"+good.ID+"/redeliver", nil, 200), &again))
+		if again.ID != retry.ID || again.RetryOf != good.ID || read(good.ID).State != delivery.Conflict {
+			t.Fatal("redelivery rewrote history or lost idempotence", again)
+		}
+		actual, err := client.AppsV1().Deployments("forgelet").Get(ctx, "phase3-app", metav1.GetOptions{})
+		must(t, err)
+		if !reflect.DeepEqual(actual.Spec, app.Spec) {
+			t.Fatal("redelivery changed runtime configuration")
+		}
+		other, err := client.AppsV1().Deployments("forgelet").Get(ctx, "phase3-worker", metav1.GetOptions{})
+		must(t, err)
+		if !reflect.DeepEqual(other.Spec, worker.Spec) {
+			t.Fatal("redelivery changed the independently managed worker")
+		}
+		clusterCommand(t, ctx, cluster, "kubectl", "exec", "-n", "forgelet", "git-fixture", "--", "node", "-e", js, "/workload-scale", `{"replicas":0}`)
+		restartServer(t, ctx, client, httpClient, endpoint)
+		waitFor(t, ctx, "zero desired replicas are confirmed applied without starting the application", func() bool {
+			r := read(retry.ID)
+			return r.State == delivery.Deployed && r.Observation != nil && r.Observation.ScaledToZero
+		})
+		stopped, err := client.AppsV1().Deployments("forgelet").Get(ctx, "phase3-app", metav1.GetOptions{})
+		must(t, err)
+		if stopped.Spec.Replicas == nil || *stopped.Spec.Replicas != 0 || stopped.Status.Replicas != 0 {
+			t.Fatal("zero-replica delivery started the application")
+		}
+		clusterCommand(t, ctx, cluster, "kubectl", "exec", "-n", "forgelet", "git-fixture", "--", "node", "-e", js, "/workload-scale", `{"replicas":1}`)
+		restartServer(t, ctx, client, httpClient, endpoint)
+		waitFor(t, ctx, "explicitly restored application remains deployed", func() bool {
+			r := read(retry.ID)
+			return r.State == delivery.Deployed && r.Observation != nil && r.Observation.Ready && !r.Observation.ScaledToZero
+		})
+	})
+
 	// Build a valid image whose application fails. CI success must not imply CD health.
 	badSource := strings.Replace(source, `CMD ["httpd", "-f", "-p", "8080", "-h", "/www"]`, `CMD ["false"]`, 1)
 	badBuild := create(t, badSource)
@@ -315,11 +378,16 @@ spec:
 		t.Fatal(got)
 	}
 	waitFor(t, ctx, "failed deployment superseded", func() bool { return read(bad.ID).State == delivery.Superseded })
-	cm, err = client.CoreV1().ConfigMaps("forgelet").Get(ctx, "forgelet-config", metav1.GetOptions{})
+	worker, err := client.AppsV1().Deployments("forgelet").Get(ctx, "phase3-worker", metav1.GetOptions{})
 	must(t, err)
-	cm.Data["forgelet.yaml"] = strings.Replace(cm.Data["forgelet.yaml"], "    mode: direct", "    mode: pr", 1)
-	_, err = client.CoreV1().ConfigMaps("forgelet").Update(ctx, cm, metav1.UpdateOptions{})
-	must(t, err)
+	if worker.Spec.Template.Spec.Containers[0].Image != image+"@"+goodDigest {
+		t.Fatal("publish or rollback changed independent worker")
+	}
+
+	var prConfig serverapi.Management
+	must(t, json.Unmarshal(request(t, "GET", "/api/management", nil, 200), &prConfig))
+	prConfig.Targets[0].Mode = "pr"
+	request(t, "PUT", "/api/management", prConfig, 200)
 	restartServer(t, ctx, client, httpClient, endpoint)
 	prDelivery := deliver(goodDigest)
 	waitFor(t, ctx, "PR waits for merge", func() bool { return read(prDelivery.ID).State == delivery.AwaitingMerge })

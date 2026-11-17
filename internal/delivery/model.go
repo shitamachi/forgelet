@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ type Target struct {
 	InstallationID   int64      `yaml:"installation_id" json:"installation_id"`
 	Branch           string     `yaml:"branch" json:"branch"`
 	Path             string     `yaml:"path" json:"path"`
+	WorkloadPath     string     `yaml:"workload_path,omitempty" json:"workload_path,omitempty"`
 	Mode             string     `yaml:"mode" json:"mode"`
 	Image            string     `yaml:"image" json:"image"`
 	ImageName        string     `yaml:"image_name" json:"image_name"`
@@ -83,6 +85,15 @@ func (t Target) Validate() error {
 	if !blob.SafePath(t.Path) || strings.HasPrefix(t.Path, ".github/") || (!strings.HasSuffix(t.Path, ".yaml") && !strings.HasSuffix(t.Path, ".yml")) {
 		return fmt.Errorf("target path must be a registered Kustomize YAML file")
 	}
+	if t.WorkloadPath != "" {
+		extension := path.Ext(t.WorkloadPath)
+		if !blob.SafePath(t.WorkloadPath) || strings.HasPrefix(t.WorkloadPath, ".github/") || (extension != ".yaml" && extension != ".yml" && extension != ".json") || (path.Dir(t.Path) != "." && !strings.HasPrefix(t.WorkloadPath, path.Dir(t.Path)+"/")) {
+			return fmt.Errorf("workload_path must identify a YAML/JSON manifest inside the registered Kustomize directory")
+		}
+		if !run.ValidImage(t.ImageName) {
+			return fmt.Errorf("workload image_name must identify the permitted previous image repository")
+		}
+	}
 	if (t.Mode != "direct" && t.Mode != "pr") || !run.ValidImage(t.Image) || t.ImageName == "" {
 		return fmt.Errorf("target requires direct/pr mode and image mapping")
 	}
@@ -96,6 +107,15 @@ func (t Target) SourceURL() string {
 	return "https://github.com/" + t.Repository + ".git"
 }
 
+// ManifestPath is the only file a delivery may read and update. Path continues
+// to identify the Kustomization observed by Flux.
+func (t Target) ManifestPath() string {
+	if t.WorkloadPath != "" {
+		return t.WorkloadPath
+	}
+	return t.Path
+}
+
 type State string
 
 const (
@@ -104,34 +124,37 @@ const (
 	AwaitingMerge State = "awaiting_merge"
 	Delivered     State = "delivered"
 	Deployed      State = "deployed"
+	Degraded      State = "degraded"
 	Superseded    State = "superseded"
 	Cancelled     State = "cancelled"
 	Conflict      State = "conflict"
 )
 
 type Record struct {
-	SourceSHA            string    `json:"source_sha,omitempty"`
-	SourceInstallationID int64     `json:"source_installation_id,omitempty"`
-	ID                   string    `json:"id"`
-	Target               Target    `json:"target"`
-	RunID                string    `json:"run_id"`
-	JobID                string    `json:"job_id"`
-	Digest               string    `json:"digest"`
-	State                State     `json:"state"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
-	Parent               string    `json:"parent,omitempty"`
-	Commit               string    `json:"commit,omitempty"`
-	Revision             string    `json:"revision,omitempty"`
-	ObservedRevision     string    `json:"observed_revision,omitempty"`
-	PreviousDigest       string    `json:"previous_digest,omitempty"`
-	Content              []byte    `json:"content,omitempty"`
-	PR                   int       `json:"pr,omitempty"`
-	URL                  string    `json:"url,omitempty"`
-	RollbackOf           string    `json:"rollback_of,omitempty"`
-	ExpectedDigest       string    `json:"expected_digest,omitempty"`
-	Error                string    `json:"error,omitempty"`
-	Version              int       `json:"version"`
+	SourceSHA            string       `json:"source_sha,omitempty"`
+	SourceInstallationID int64        `json:"source_installation_id,omitempty"`
+	ID                   string       `json:"id"`
+	Target               Target       `json:"target"`
+	RunID                string       `json:"run_id"`
+	JobID                string       `json:"job_id"`
+	Digest               string       `json:"digest"`
+	State                State        `json:"state"`
+	CreatedAt            time.Time    `json:"created_at"`
+	UpdatedAt            time.Time    `json:"updated_at"`
+	Parent               string       `json:"parent,omitempty"`
+	Commit               string       `json:"commit,omitempty"`
+	Revision             string       `json:"revision,omitempty"`
+	ObservedRevision     string       `json:"observed_revision,omitempty"`
+	Observation          *Observation `json:"observation,omitempty"`
+	PreviousDigest       string       `json:"previous_digest,omitempty"`
+	Content              []byte       `json:"content,omitempty"`
+	PR                   int          `json:"pr,omitempty"`
+	URL                  string       `json:"url,omitempty"`
+	RollbackOf           string       `json:"rollback_of,omitempty"`
+	RetryOf              string       `json:"retry_of,omitempty"`
+	ExpectedDigest       string       `json:"expected_digest,omitempty"`
+	Error                string       `json:"error,omitempty"`
+	Version              int          `json:"version"`
 }
 
 func ID(runID, target string) string {
@@ -139,7 +162,7 @@ func ID(runID, target string) string {
 	return hex.EncodeToString(h[:16])
 }
 func (r Record) Active() bool {
-	return r.State == Queued || r.State == Preparing || r.State == AwaitingMerge || r.State == Delivered || r.State == Deployed
+	return r.State == Queued || r.State == Preparing || r.State == AwaitingMerge || r.State == Delivered || r.State == Deployed || r.State == Degraded
 }
 
 type Snapshot struct {
@@ -155,10 +178,15 @@ type PullRequest struct {
 	Revision       string
 }
 type Observation struct {
-	Revision, Image string
-	Ready           bool
+	Revision     string `json:"revision"`
+	Image        string `json:"image"`
+	Ready        bool   `json:"ready"`
+	Pending      bool   `json:"pending,omitempty"`
+	ScaledToZero bool   `json:"scaled_to_zero,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 type Repository interface {
+	CheckSource(context.Context, Record) error
 	Snapshot(context.Context, Target, string) (Snapshot, error)
 	Prepare(context.Context, Record) (string, error)
 	Publish(context.Context, Record) (Publication, error)

@@ -1222,3 +1222,11 @@ repository_dependencies:
 `runner_registry_config/config.json` 由只读工具镜像 reader Secret 挂载到控制面；不得使用管理员或业务 publisher Docker 配置。现有 ubuntu-latest.act 指定固定 runner_image、platform: linux/amd64、CPU/内存、镜像目录与 BuildKit 设置。引擎镜像必须写完整 registry/repository 名称。应用只配置控制面 URL 并复用设备认证；原生 `forgelet/build@v1` 的可选 Docker 配置不参与此 act 路径，publisher 用原 YAML 的仓库 secrets。
 
 无匹配的就绪设备则走原 Pod。Tasks main 的原 image.yml 先执行 reusable reliability，通过后构建/推送，既有 tasks 自动 CD 负责 Flux；失败不会发布。设备停止或关窗会取消当前任务。安装或升级应用请在空闲时进行，并保留旧应用、ConfigMap、Deployment 和 SQLite 备份。Windows 包尚不包含完整 act Linux 双内核，不能把 WSL2 native 通过视作此路径已通过。
+
+### 发布目标改为直接管理workload镜像（2026-11-18）
+
+当镜像直接写在Deployment文件而非Kustomization.images时，保留target的`path`为Kustomization路径，并设置`workload_path`，例如`apps/steam-admin/deployment.json`或`apps/steam-tasks/split/workloads.json`。文件必须在该Kustomize目录内；使用已登记namespace、Deployment和container精确选择一个容器。`image`是发布仓库，`image_name`在此模式下是允许迁移的原镜像仓库；两者之外的仓库报配置冲突。Deployment必须显式写出namespace。其他workload、容器、配置和独立版本不受该target影响。旧images模式不填workload_path。
+
+配置更新不追溯修改旧delivery快照。旧发布因映射缺失进入冲突后，在发布详情点击「使用当前配置重新投递」，或调用`POST /api/deployments/{id}/redeliver`。这会从同一已成功run及不可变digest创建新记录，验证自动来源仍为当前分支；重复提交返回同一条记录。已被应用的精确镜像确认现有revision，未应用的通过正常GitOps/Flux投递，原错误历史保留。跨registry迁移前仍需核对上一digest在新仓库存在，确保所选容器可回滚。
+
+发布详情和API的`observation`说明当前revision、image与等待/退化条件。期望0副本并确认全部停止时显示已部署及「已应用 · 保持0副本」；已部署后的非暂态健康故障显示「部署健康异常」并30秒复查。短暂Flux协调保留已部署状态并显示观测更新中，不当作首次等待部署。degraded也可发起已有digest保护的回滚，仍需实际Flux健康确认。

@@ -14,6 +14,7 @@ export type DeliveryState =
   | 'awaiting_merge'
   | 'delivered'
   | 'deployed'
+  | 'degraded'
   | 'superseded'
   | 'cancelled'
   | 'conflict'
@@ -113,6 +114,7 @@ export interface Target {
   source_ref: string
   branch: string
   path: string
+  workload_path?: string
   mode: string
   image: string
   namespace: string
@@ -138,6 +140,15 @@ export interface Delivery {
   error?: string
   url?: string
   rollback_of?: string
+  retry_of?: string
+  observation?: {
+    revision: string
+    image: string
+    ready: boolean
+    pending?: boolean
+    scaled_to_zero?: boolean
+    reason?: string
+  }
 }
 export interface RunnerInfo {
   os?: string

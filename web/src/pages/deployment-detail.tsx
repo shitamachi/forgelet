@@ -17,24 +17,37 @@ export default function DeploymentDetail() {
   const { deploymentId } = useParams({ from: '/deployments/$deploymentId' })
   const record = useQuery(queries.delivery(deploymentId))
   const navigate = useNavigate()
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<'rollback' | 'redeliver' | null>(null)
   const toast = useToast()
   if (record.isPending) return <Loading />
   if (record.isError) return <ErrorPanel error={record.error} retry={() => void record.refetch()} />
   const d = record.data
-  const canRollback = Boolean(d.previous_digest && ['delivered', 'deployed'].includes(d.state))
+  const canRollback = Boolean(
+    d.previous_digest && ['delivered', 'deployed', 'degraded'].includes(d.state),
+  )
+  const canRedeliver = !d.rollback_of && ['conflict', 'cancelled', 'superseded'].includes(d.state)
   const stages = [
     { name: '运行成功', done: !['queued', 'cancelled'].includes(d.state) },
     { name: d.target.mode === 'pr' ? 'GitOps 合并' : 'GitOps 提交', done: Boolean(d.revision) },
     {
       name: 'Flux 已应用',
-      done: Boolean(d.observed_revision && d.observed_revision === d.revision),
+      done: Boolean(d.observation?.ready || ['deployed', 'degraded'].includes(d.state)),
     },
-    { name: '应用就绪', done: d.state === 'deployed' },
+    {
+      name:
+        d.observation?.ready && d.observation.scaled_to_zero ? '已应用 · 保持 0 副本' : '应用就绪',
+      done: d.state === 'deployed',
+    },
   ]
   async function rollback() {
     const result = await api.rollback(deploymentId)
     toast('已创建回滚发布')
+    await queryClient.invalidateQueries({ queryKey: ['deployments'] })
+    await navigate({ to: '/deployments/$deploymentId', params: { deploymentId: result.id } })
+  }
+  async function redeliver() {
+    const result = await api.redeliver(deploymentId)
+    toast('已使用当前目标配置创建重新投递')
     await queryClient.invalidateQueries({ queryKey: ['deployments'] })
     await navigate({ to: '/deployments/$deploymentId', params: { deploymentId: result.id } })
   }
@@ -48,15 +61,22 @@ export default function DeploymentDetail() {
         title={`${d.target.name}${d.rollback_of ? ' / 回滚' : ''}`}
         description={`发布 #${d.id.slice(0, 8)} · ${date(d.created_at)}`}
         actions={
-          <button
-            className="button"
-            disabled={!canRollback}
-            title={canRollback ? '创建新的 GitOps 回滚提交' : '当前记录没有可回滚的已发布版本'}
-            onClick={() => setConfirm(true)}
-          >
-            <RotateCcw size={16} />
-            回滚到上一版本
-          </button>
+          <>
+            {canRedeliver && (
+              <button className="button" onClick={() => setConfirm('redeliver')}>
+                使用当前配置重新投递
+              </button>
+            )}
+            <button
+              className="button"
+              disabled={!canRollback}
+              title={canRollback ? '创建新的 GitOps 回滚提交' : '当前记录没有可回滚的已发布版本'}
+              onClick={() => setConfirm('rollback')}
+            >
+              <RotateCcw size={16} />
+              回滚到上一版本
+            </button>
+          </>
         }
       />
       <div className="run-meta">
@@ -74,6 +94,29 @@ export default function DeploymentDetail() {
             <p>{d.error}</p>
           </div>
         </div>
+      )}
+      {d.observation?.reason && (
+        <div className="alert alert-warning" role="status">
+          <div>
+            <strong>
+              {d.observation.scaled_to_zero
+                ? '已应用 · 保持 0 副本'
+                : d.observation.pending
+                  ? '观测更新中'
+                  : '部署观测'}
+            </strong>
+            <p>{d.observation.reason}</p>
+          </div>
+        </div>
+      )}
+      {d.retry_of && (
+        <p className="section-note">
+          重新投递自{' '}
+          <Link to="/deployments/$deploymentId" params={{ deploymentId: d.retry_of }}>
+            #{d.retry_of.slice(0, 8)}
+          </Link>
+          ；原记录与构建结果保留。
+        </p>
       )}
       <section className="panel delivery-progress">
         <h2>发布进度</h2>
@@ -137,7 +180,7 @@ export default function DeploymentDetail() {
             <dt>分支</dt>
             <dd>{d.target.branch}</dd>
             <dt>文件</dt>
-            <dd className="break-all">{d.target.path}</dd>
+            <dd className="break-all">{d.target.workload_path || d.target.path}</dd>
             <dt>提交</dt>
             <dd>
               {d.commit ? (
@@ -175,12 +218,25 @@ export default function DeploymentDetail() {
           </dl>
         </section>
       </div>
-      {confirm && (
+      {confirm === 'redeliver' && (
+        <Confirm
+          title="使用当前配置重新投递？"
+          label="创建重新投递"
+          onConfirm={redeliver}
+          onClose={() => setConfirm(null)}
+        >
+          <p>
+            使用当前登记的发布目标重新投递这次成功构建的镜像，保留原发布记录。系统会再次检查来源分支是否仍指向这次构建。
+          </p>
+          <code className="confirm-id">{d.digest}</code>
+        </Confirm>
+      )}
+      {confirm === 'rollback' && (
         <Confirm
           title="回滚到上一版本？"
           label="创建回滚发布"
           onConfirm={rollback}
-          onClose={() => setConfirm(false)}
+          onClose={() => setConfirm(null)}
         >
           <p>
             将为 <strong>{d.target.name}</strong> 创建新的 GitOps 提交，只恢复上一镜像

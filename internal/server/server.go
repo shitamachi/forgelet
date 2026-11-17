@@ -374,6 +374,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/api/deployments", s.listDeliveries)
 		r.Get("/api/deployments/{deploymentID}", s.getDelivery)
 		r.Post("/api/deployments/{deploymentID}/rollback", s.rollback)
+		r.Post("/api/deployments/{deploymentID}/redeliver", s.redeliver)
 		r.Post("/api/backup", s.backup)
 		r.Post("/api/maintenance", s.maintenance)
 		r.Get("/api/repositories/{owner}/{repo}/{kind}", s.settings)
@@ -1221,7 +1222,7 @@ func serverError(w http.ResponseWriter, err error) {
 	case errors.Is(err, storage.ErrConflict):
 		code = http.StatusConflict
 		message = "state conflict"
-	case errors.Is(err, delivery.ErrConflict):
+	case errors.Is(err, delivery.ErrConflict), errors.Is(err, delivery.ErrSuperseded):
 		code = http.StatusConflict
 		message = "deployment conflict"
 	case errors.Is(err, storage.ErrLimit):

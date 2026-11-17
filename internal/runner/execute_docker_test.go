@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -103,7 +104,9 @@ func TestDockerCLIFake(t *testing.T) {
 	case strings.HasPrefix(mode, "print:"):
 		// Exit before the test framework prints its own summary, so the caller
 		// sees exactly what the fake Docker CLI would print.
-		os.Stdout.WriteString(strings.TrimPrefix(mode, "print:"))
+		if _, err := os.Stdout.WriteString(strings.TrimPrefix(mode, "print:")); err != nil {
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 }
@@ -132,7 +135,7 @@ func (b distributionBackend) containerBinaries() (string, string, bool) {
 
 func TestActBinariesFollowTheBackendIntoTheDistribution(t *testing.T) {
 	host := t.TempDir()
-	for _, name := range []string{"forgelet-runner-linux-amd64", "forgelet-act-linux-amd64"} {
+	for _, name := range []string{"forgelet-runner-linux-" + runtime.GOARCH, "forgelet-act-linux-" + runtime.GOARCH} {
 		if err := os.WriteFile(filepath.Join(host, name), []byte("worker"), 0700); err != nil {
 			t.Fatal(err)
 		}

@@ -29,6 +29,7 @@ const statusLabels: Record<string, string> = {
   awaiting_merge: '等待合并',
   delivered: '等待部署',
   deployed: '已部署',
+  degraded: '部署健康异常',
   superseded: '已被替代',
   conflict: '发布冲突',
   pending: '未开始',

@@ -62,7 +62,20 @@ func TestK3sConcurrentExecution(t *testing.T) {
 
 	tag := fmt.Sprintf("test-%d", time.Now().UnixNano())
 	image := "forgelet-integration:" + tag
-	buildArgs := map[string]*string{}
+	daemon, err := testcontainers.NewDockerClientWithOpts(ctx)
+	must(t, err)
+	t.Cleanup(func() { _ = daemon.Close() })
+	info, err := daemon.Info(ctx, dockerclient.InfoOptions{})
+	must(t, err)
+	architecture := info.Info.Architecture
+	switch architecture {
+	case "aarch64":
+		architecture = "arm64"
+	case "x86_64":
+		architecture = "amd64"
+	}
+	platform := info.Info.OSType + "/" + architecture
+	buildArgs := map[string]*string{"BUILDPLATFORM": &platform}
 	if proxy := os.Getenv("FORGELET_TEST_GOPROXY"); proxy != "" {
 		buildArgs["GOPROXY"] = &proxy
 	}
