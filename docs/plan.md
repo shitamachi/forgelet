@@ -365,6 +365,6 @@ Owner授权对齐并推送本地已提交业务代码；未提交改动保留原
 - [x] 代码修复永久配置错误无限queued与旧自动发布阻塞新发布：在改写前识别已过期的queued来源，区分配置冲突与可重试故障；保留已发布但ACK丢失的恢复语义、固定目标快照和原始历史。
 - [x] 代码修复历史发布在映射或registry配置变化后无法收敛的问题；实际已应用、被替代、配置冲突与健康退化须有明确诊断，不能继续用旧deployed/无原因delivered表示。
 - [x] 代码明确期望0副本的已应用状态，并记录部署等待的具体条件；区分首次等待应用与已部署后的观测波动，修正降级后仍等待约120秒才复查的行为。
-- [ ] 随实现补回归并运行make verify及相关Testcontainers；之后单列Admin/Tasks真实投递与ETL暂停、Login观测的现场验收，不能把本次只读核对或故障复现视为修复验收。
+- [x] 回归与完整make verify通过（42项Web单测、20项浏览器）；相关Testcontainers CI/CD子树通过1120.141s，覆盖workload重新投递、独立worker、0副本/重启及原失败镜像回滚/PR/自动来源。不是完整Testcontainers套件；真实现场验收单列如下。
 
-- [ ] 完成线上控制面升级、Admin/Tasks目标迁移与重新投递；核对旧队列收敛、Admin实际已应用、Tasks仅更新Controller、Worker独立版本不变、ETL保持0副本及Login稳定观测。
+- [x] 完成控制面c43bb25升级、管理配置v37两目标迁移与重新投递；9条旧queued已收敛、两个新delivery已deployed。Admin确认已应用镜像；Tasks只更新Controller，Worker完整template和独立版本不变。连续300秒/11次采样待处理0、控制面零重启，ETL保持0副本、Login稳定；业务ACK新增55,323且error无增长。详见status 11-18最终结果。
