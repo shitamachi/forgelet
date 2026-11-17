@@ -1615,3 +1615,9 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **自动验证进度**。定向race回归通过，覆盖单容器/独立workload保护、JSON精度、队首错误、来源时效、重新投递、CAS/重启/恢复隔离及观测条件；完整make verify此前通过20项浏览器。远端main已从29a5835快进到线上基线535d7a9，保留其Windows更新和全部本地文档追加；修正新引入测试的硬编码amd64及未检查stdout错误，完整验证重新执行中。Testcontainers实际临时k3s已完成workload重新投递、原配置保持、重启、独立worker及0副本停止/恢复场景，原失败镜像/回滚/PR/自动来源流程仍在执行；尚不记作整组通过。
 - **测试构建修正**。Testcontainers使用的构建接口不会注入Dockerfile的BUILDPLATFORM，现显式声明并从实际Docker daemon读取OS/架构；首次构建失败与复查后中止的旧运行保留在证据记录，后续只以当前运行最终结果为准。
 - **部署准备**。当前Tasks Controller基线95fd2bae…已按相同digest复制到Zot，供单容器回滚；候选60df5343…核对源码a34afa56与linux/amd64。原Worker保持独立54713487…；已准备Admin/Tasks的精确workload路径，尚未更新线上控制面或目标配置。证据目录为`/Volumes/Dev/forgelet-proofs/release-fix-20261118`。
+
+### 11-18补充：首轮启动回退与版本化Runner标签
+
+首个9044834控制面镜像557da4c0…能以UID1000执行，但上线启动时现网runner_fallbacks的ubuntu-24.04被设备名称正则拒绝，未进入调度。已恢复原c7380228…，原管理配置、数据库schema8与队列保留；未使用失败启动冒充部署成功。根因是portable执行标签与设备登记名称混用：现网允许版本化标签，提交代码的校验却不允许点号。现改用独立的run.ValidRunnerLabel，设备登记名称限制保持；增加ubuntu-24.04标签解析、校验及真实SQLite/HTTP的设备领取/Pod回退两路径回归。
+
+当前完整线上YAML另做静态启动校验：使用同一loadConfig及server.New装配、临时SQLite和未启动的Kubernetes adapter，不启动调度、不访问实际集群或生产数据库，不读取/输出secret值。修正后已通过；新增回归race通过，完整make verify再次通过20项浏览器。下一次升级从包含该兼容修复的干净提交构建，部署及观察结果另附。

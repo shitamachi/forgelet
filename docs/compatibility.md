@@ -409,3 +409,5 @@ PR Check使用原始head SHA并命名为 `forgelet / PR / …`，与分支push�
 阶段14运行环境修正：homelab Ubuntu工具镜像取消历史全局 `GODEBUG=http2client=0`，业务Go程序恢复正常HTTP/2协商；网络代理绕行如需保留，显式限定在仓库的依赖下载step。现存执行Pod不回写镜像，新Pod按profile选择固定digest。API的真实Redis测试需要 `postgres` 镜像组（含Redis别名），否则短测试预算可能被首次公网拉取耗尽；不扩大测试预算或跳过断言。
 
 2026-11-15正式安装版Mac的Tasks原 `image.yml`/`reliability.yml` 实测：共享队列/租约、reusable控制节点、linux/amd64工具容器、checkout、setup-go、私有依赖、静态检查/编译、Atlas、迁移与unit/race执行已进入实际路径；首轮因宿主Docker磁盘不足失败，增加24GiB准入探测并释放生成缓存后重试无ENOSPC，但在原20分钟预算内未完成unit/race。51包返回ok，两个CI辅助包无结果；本轮不能视为Tasks全workflow、PG、镜像发布和CD兼容验收通过。
+
+2026-11-18：portable Runner执行标签支持小写字母、数字、连字符和点号，例如ubuntu-24.04；不能以点号/连字符开头，最长64字符。设备登记名称仍使用原独立限制。版本化act自映射沿用原精确环境、镜像与授权检查，设备不可用时保留原Pod回退。

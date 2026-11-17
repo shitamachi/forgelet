@@ -14,36 +14,37 @@ import (
 )
 
 func TestActDeviceExecutesOriginalStepsAndUsesScopedCache(t *testing.T) {
-	for _, ready := range []bool{true, false} {
-		t.Run(map[bool]string{true: "device", false: "pod"}[ready], func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"auths":{}}`), 0600); err != nil {
-				t.Fatal(err)
-			}
-			h := externalHarnessWith(t, 1, func(h *harness) {
-				h.cfg.Profiles["ubuntu-latest"] = kube.Profile{Image: "executor:act", Act: &kube.ActProfile{RunnerImage: "registry.test/tools@sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64", CPULimit: "4", MemoryLimit: "4Gi"}}
-				h.cfg.RunnerActImage = "registry.test/engine@sha256:" + strings.Repeat("b", 64)
-				h.cfg.RunnerRegistryConfig = dir
-				h.cfg.RunnerFallbacks = map[string]string{"ubuntu-latest": "ubuntu-latest"}
-				h.cfg.RunnerSecrets = []string{"me/repo"}
-			})
-			env, err := actRunnerContainer(h.cfg, h.cfg.Profiles["ubuntu-latest"])
-			if err != nil {
-				t.Fatal(err)
-			}
-			encoded, _ := json.Marshal([]run.RunnerContainer{env})
-			headers := map[string]string{"Authorization": "Bearer " + testMachineToken, "Content-Type": "application/json", run.RunnerLabelsHeader: run.MacRunnerLabel}
-			if ready {
-				headers[run.RunnerContainersHeader] = string(encoded)
-			}
-			attempt := "frja_" + strings.Repeat("c", 64)
-			poll := func() (int, []byte) {
-				return h.request("POST", "/runner/v1/poll", `{"attempt":"`+attempt+`"}`, headers)
-			}
-			if code, b := poll(); code != 204 {
-				t.Fatal(code, string(b))
-			}
-			item := h.manual(`on: push
+	for _, label := range []string{"ubuntu-latest", "ubuntu-24.04"} {
+		for _, ready := range []bool{true, false} {
+			t.Run(label+"/"+map[bool]string{true: "device", false: "pod"}[ready], func(t *testing.T) {
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"auths":{}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				h := externalHarnessWith(t, 1, func(h *harness) {
+					h.cfg.Profiles[label] = kube.Profile{Image: "executor:act", Act: &kube.ActProfile{RunnerImage: "registry.test/tools@sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64", CPULimit: "4", MemoryLimit: "4Gi"}}
+					h.cfg.RunnerActImage = "registry.test/engine@sha256:" + strings.Repeat("b", 64)
+					h.cfg.RunnerRegistryConfig = dir
+					h.cfg.RunnerFallbacks = map[string]string{label: label}
+					h.cfg.RunnerSecrets = []string{"me/repo"}
+				})
+				env, err := actRunnerContainer(h.cfg, h.cfg.Profiles[label])
+				if err != nil {
+					t.Fatal(err)
+				}
+				encoded, _ := json.Marshal([]run.RunnerContainer{env})
+				headers := map[string]string{"Authorization": "Bearer " + testMachineToken, "Content-Type": "application/json", run.RunnerLabelsHeader: run.MacRunnerLabel}
+				if ready {
+					headers[run.RunnerContainersHeader] = string(encoded)
+				}
+				attempt := "frja_" + strings.Repeat("c", 64)
+				poll := func() (int, []byte) {
+					return h.request("POST", "/runner/v1/poll", `{"attempt":"`+attempt+`"}`, headers)
+				}
+				if code, b := poll(); code != 204 {
+					t.Fatal(code, string(b))
+				}
+				item := h.manual(strings.ReplaceAll(`on: push
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -52,44 +53,45 @@ jobs:
       - uses: actions/setup-go@v5
         with: {go-version: '1.26.4'}
       - run: docker info
-`)
-			if item.Jobs[0].Plan.TimeoutSeconds != 1200 {
-				t.Fatal("lost original timeout")
-			}
-			h.tick()
-			job := podScheduleRun(h, item.ID).Jobs[0]
-			code, b := poll()
-			if !ready {
-				if code != 204 || job.PodUID == "" || job.Plan.External {
-					t.Fatalf("fallback: %d %s %+v", code, b, job)
+`, "ubuntu-latest", label))
+				if item.Jobs[0].Plan.TimeoutSeconds != 1200 {
+					t.Fatal("lost original timeout")
 				}
-				profile, err := h.server.fallbackPodProfile(job.Plan)
-				if err != nil || profile.Act.Platform != "linux/amd64" {
-					t.Fatal(profile, err)
+				h.tick()
+				job := podScheduleRun(h, item.ID).Jobs[0]
+				code, b := poll()
+				if !ready {
+					if code != 204 || job.PodUID == "" || job.Plan.External {
+						t.Fatalf("fallback: %d %s %+v", code, b, job)
+					}
+					profile, err := h.server.fallbackPodProfile(job.Plan)
+					if err != nil || profile.Act.Platform != "linux/amd64" {
+						t.Fatal(profile, err)
+					}
+					return
 				}
-				return
-			}
-			if code != 200 || job.PodUID != "" {
-				t.Fatal(code, string(b), job)
-			}
-			endpoint := "/jobs/" + job.ID
-			if code, b := h.externalRequest(endpoint+"/claim", attempt, nil); code != 200 {
-				t.Fatal(code, string(b))
-			}
-			get := func(path string) (int, []byte) {
-				return h.request(http.MethodGet, "/runner/v1"+endpoint+path, "", map[string]string{"Authorization": "Bearer " + attempt})
-			}
-			if code, b := get("/credentials"); code != 200 || !strings.Contains(string(b), `"registry_config":{"auths":{}}`) {
-				t.Fatal(code, string(b))
-			}
-			if code, b := get("/blobs/cache?key=missing&version=" + strings.Repeat("a", 64)); code != 404 {
-				t.Fatal("act cache denied", code, string(b))
-			}
-			h.server.cfg.RunnerSecrets = nil
-			if code, b := get("/credentials"); code != 403 {
-				t.Fatal("revoked authorization", code, string(b))
-			}
-		})
+				if code != 200 || job.PodUID != "" {
+					t.Fatal(code, string(b), job)
+				}
+				endpoint := "/jobs/" + job.ID
+				if code, b := h.externalRequest(endpoint+"/claim", attempt, nil); code != 200 {
+					t.Fatal(code, string(b))
+				}
+				get := func(path string) (int, []byte) {
+					return h.request(http.MethodGet, "/runner/v1"+endpoint+path, "", map[string]string{"Authorization": "Bearer " + attempt})
+				}
+				if code, b := get("/credentials"); code != 200 || !strings.Contains(string(b), `"registry_config":{"auths":{}}`) {
+					t.Fatal(code, string(b))
+				}
+				if code, b := get("/blobs/cache?key=missing&version=" + strings.Repeat("a", 64)); code != 404 {
+					t.Fatal("act cache denied", code, string(b))
+				}
+				h.server.cfg.RunnerSecrets = nil
+				if code, b := get("/credentials"); code != 403 {
+					t.Fatal("revoked authorization", code, string(b))
+				}
+			})
+		}
 	}
 }
 
