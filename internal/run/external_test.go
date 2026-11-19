@@ -111,6 +111,7 @@ func TestValidRunnerLabel(t *testing.T) {
 		{"ubuntu/24.04", false},
 		{"", false},
 		{"-leading", false},
+		{"../path", false},
 		{"Upper", false},
 		{"with space", false},
 		{"underscore_label", false},

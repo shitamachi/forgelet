@@ -108,7 +108,7 @@ func RunnerLabels(header string) []string {
 
 // ValidRunnerLabel matches the profile names a plan may use as runs-on.
 func ValidRunnerLabel(label string) bool {
-	if label == "" || len(label) > 64 || (label[0] == '-' || label[0] == '.') {
+	if label == "" || len(label) > 64 || label[0] == '-' || label[0] == '.' {
 		return false
 	}
 	for _, r := range label {
