@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowLeft, LoaderCircle, Play } from 'lucide-react'
+import { ArrowLeft, LoaderCircle, Play, TriangleAlert } from 'lucide-react'
 import { queries, queryClient } from '../lib/queries'
 import { api } from '../lib/api'
 import { repositoryState } from '../lib/repository-state'
 import { ErrorPanel, PageHeader, useToast } from '../components/ui'
 import { branch, date, parseInputs, shortSHA } from '../lib/model'
-import type { ManualRun, RepositoryCommit } from '../lib/types'
+import type { InspectedWorkflow, ManualRun, RepositoryCommit } from '../lib/types'
 const template = `name: Manual check\non: workflow_dispatch\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - name: Check workspace\n        run: |\n          echo "Hello from forgelet"\n          pwd\n`
 const defaultPath = '.github/workflows/manual.yml'
 const commitPattern = /^[a-f0-9]{40}$/
@@ -18,6 +18,15 @@ function commitLabel(commit: RepositoryCommit) {
   return [when, shortSHA(commit.sha), commit.message || '最近一次运行的提交']
     .filter(Boolean)
     .join(' · ')
+}
+
+function compatibleTrigger(workflow: InspectedWorkflow | undefined, current: string) {
+  if (!workflow || workflow.manual_checked !== true) return current
+  const events = workflow.manual_events ?? []
+  if (events.includes(current)) return current
+  if (events.includes('workflow_dispatch')) return 'workflow_dispatch'
+  if (events.includes('push')) return 'push'
+  return current
 }
 
 export default function NewRun() {
@@ -63,8 +72,8 @@ export default function NewRun() {
     staleTime: 30_000,
   })
   const workflowsQuery = useQuery({
-    queryKey: ['repo-workflows', repo, sha],
-    queryFn: ({ signal }) => api.inspect(repo, sha, signal),
+    queryKey: ['repo-workflows', repo, sha, ref],
+    queryFn: ({ signal }) => api.inspect(repo, sha, ref, signal),
     enabled: github && !!repo && commitPattern.test(sha),
     retry: false,
     staleTime: 30_000,
@@ -114,6 +123,20 @@ export default function NewRun() {
   if (path && !workflowPaths.includes(path) && workflowPaths.length) {
     workflowPaths.unshift(path)
   }
+  const selectedWorkflow = workflowFiles.find((file) => file.path === path)
+  const selectedEvents = selectedWorkflow?.events ?? []
+  const selectedManualEvents = selectedWorkflow?.manual_events ?? []
+  const triggerUnsupported =
+    selectedWorkflow?.manual_checked === true && !selectedManualEvents.includes(trigger)
+  const workflowEdited =
+    selectedWorkflow !== undefined &&
+    editedWorkflow !== undefined &&
+    editedWorkflow !== selectedWorkflow.source
+  const triggerWarning = !triggerUnsupported
+    ? ''
+    : selectedManualEvents.length > 0
+      ? `当前触发类型 ${trigger} 不匹配该工作流在当前 ref 可用的事件：${selectedManualEvents.join(', ')}。`
+      : `该工作流声明的事件：${selectedEvents.join(', ') || '无'}；当前 ref（${branch(ref)}）不满足手动触发条件。请切换分支、选择其他工作流，或在 YAML 中补充 on: workflow_dispatch / push。`
   const catalogRepo = authorization.data?.snapshot?.catalog?.repositories.find(
     (item) => item.full_name.toLowerCase() === repo.toLowerCase(),
   )
@@ -168,19 +191,24 @@ export default function NewRun() {
   }, [repo, sha])
   useEffect(() => {
     const files = workflowsQuery.data
-    const key = repo + '\0' + sha
+    const key = repo + '\0' + sha + '\0' + ref
     if (!files || !sha || loadedWorkflowKey.current === key) return
     loadedWorkflowKey.current = key
     if (!files.length) return
+    const manual = files.find((file) => (file.manual_events?.length ?? 0) > 0)
     const preferred =
       files.find((file) => file.path === path) ||
+      files.find((file) => file.manual_events?.includes('workflow_dispatch')) ||
+      manual ||
+      files.find((file) => file.manual_checked !== true) ||
       files.find((file) => file.path === defaultPath) ||
       files[0]
     setPath(preferred.path)
     setWorkflow(preferred.source)
+    setTrigger((current) => compatibleTrigger(preferred, current))
     // path is intentionally read when a new commit's file list arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workflowsQuery.data, repo, sha])
+  }, [workflowsQuery.data, repo, sha, ref])
   function chooseRef(next: string) {
     setRef(next)
     setSha('')
@@ -356,7 +384,10 @@ export default function NewRun() {
                     const next = e.target.value
                     setPath(next)
                     const file = workflowFiles.find((item) => item.path === next)
-                    if (file) setWorkflow(file.source)
+                    if (file) {
+                      setWorkflow(file.source)
+                      setTrigger((current) => compatibleTrigger(file, current))
+                    }
                     setError(undefined)
                   }}
                   required
@@ -398,6 +429,9 @@ export default function NewRun() {
                 <option value="workflow_dispatch">手动触发 (workflow_dispatch)</option>
                 <option value="push">分支推送 (push)</option>
               </select>
+              {selectedEvents.length > 0 && (
+                <span className="field-hint">声明事件：{selectedEvents.join(', ')}</span>
+              )}
             </label>
             <label>
               GitHub installation ID
@@ -416,6 +450,20 @@ export default function NewRun() {
               </span>
             </label>
           </div>
+          {triggerUnsupported && !workflowEdited && (
+            <div className="alert alert-warning" role="status">
+              <TriangleAlert size={18} />
+              <div>
+                <strong>当前工作流与触发条件不匹配</strong>
+                <p>{triggerWarning}</p>
+              </div>
+            </div>
+          )}
+          {triggerUnsupported && workflowEdited && (
+            <p className="section-note" role="status">
+              YAML 已编辑；当前触发条件以创建运行时的源码校验为准。
+            </p>
+          )}
           <label className="field-label" hidden={trigger !== 'workflow_dispatch'}>
             运行参数 · Inputs（JSON）
             <textarea
@@ -463,7 +511,12 @@ export default function NewRun() {
           <button
             type="submit"
             className="button button-primary"
-            disabled={create.isPending || config.isPending || !authorized}
+            disabled={
+              create.isPending ||
+              config.isPending ||
+              !authorized ||
+              (triggerUnsupported && !workflowEdited)
+            }
           >
             {create.isPending ? <LoaderCircle size={16} className="spin" /> : <Play size={16} />}
             创建运行

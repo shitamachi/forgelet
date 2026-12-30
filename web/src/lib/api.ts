@@ -4,6 +4,7 @@ import type {
   Delivery,
   DiskStatus,
   Event,
+  InspectedWorkflow,
   LogChunk,
   ManualRun,
   RepositoryBranches,
@@ -11,7 +12,6 @@ import type {
   Run,
   Runner,
   RunnerCredential,
-  WorkflowConfig,
 } from './types'
 
 export class APIError extends Error {
@@ -103,10 +103,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(value),
     }),
-  inspect: (repository: string, sha: string, signal?: AbortSignal) =>
-    request<WorkflowConfig[]>('/management/inspect', {
+  inspect: (repository: string, sha: string, ref = '', signal?: AbortSignal) =>
+    request<InspectedWorkflow[]>('/management/inspect', {
       method: 'POST',
-      body: JSON.stringify({ repository, sha }),
+      body: JSON.stringify({ repository, sha, ref }),
       signal,
     }),
   repositoryBranches: (repo: string, signal?: AbortSignal) =>

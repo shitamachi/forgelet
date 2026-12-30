@@ -1771,3 +1771,9 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **自动验证**。`GOFLAGS=-p=2 make verify` 通过：干净构建、Go race 测试、lint、generate、Web 类型/格式检查、53 项 Vitest 与 28 项 Chromium（1.2 分钟）。未重跑完整 Testcontainers。
 - **生产部署**。从干净提交 `6de388f` 构建 linux/amd64 server，以当前镜像为基座追加二进制层发布 `zot.k.mygo.rocks/forgelet/server@sha256:60da8b2c93c8d258dc4173789a502f366e3d55391f88e84fdf749579acb030ee`；层回读逐字节核对。11:54 确认队列空闲，备份 `backup-631b5ca5a0fdb8f89d99174b31c1ec37.db`（quick_check 正常，schema 8）后仅替换 Deployment 镜像；11:54 滚动完成，`/healthz` 返回 `ok`，新 Pod `forgelet-ccc899bb4-gn44n`（UID `f06d74fb-8991-4b57-a1a0-d8589c4e9231`）零重启，容器内 SHA-256 `d6b29a5b66982d87a173e1fa2b2af9b5f79f2cb00abce02c7d17db370d21b5be` 与本地一致。
 - **上线后检查**。管理版本 v48、ConfigMap、Runner 标签/暂停状态/凭据版本及 13 个仓库授权不变；windows-wslc-01 在线，路由预览与升级前一致。对 `shitamachi/forgelet-e2e-app` 实际读取分支（`main`、`codex/mac-amd64-pilot`）、提交（最新 `7f31a493`，带日期）和 4 个工作流路径均成功。未触发或取消业务任务。证据在 `/Volumes/Dev/forgelet-proofs/manual-pickers-20261230`，回滚镜像为 `zot.k.mygo.rocks/forgelet/server@sha256:383386276edddcda689de957df2cad2cc21d91ccac15a8d7e4f685cfaf2cc24a`。
+
+## 2026-12-30（北京时间）手动运行触发类型匹配修复
+
+- **问题**。自动载入仓库工作流后，页面默认仍选择 `workflow_dispatch`；当选中工作流只声明 `push`（或被 `push.branches-ignore` 排除当前分支、仅声明 `pull_request`/`workflow_call`）时，创建运行返回 `invalid workflow: workflow does not match event`。`steam-admin-web/.github/workflows/ci.yml` 在 `main` 上只声明 `push`（排除 main）、`pull_request`、`workflow_call`，因此复现。
+- **修复**。工作流检查接口返回 `events` 声明事件以及按当前 ref 计算的 `manual_events`（`push` 按工作流分支/tag/path 过滤判定，path 过滤缺少真实变更集时不视为可手动运行）；手动运行页按这些信息自动选择兼容触发类型，默认优先选择支持 `workflow_dispatch` 的工作流；手动选择不匹配的工作流时立即显示警告并禁用创建，切换分支或编辑 YAML 后可继续。新增 `workflow.TriggerEvents`/`EventMatches` 及接口、浏览器回归测试。
+- **验证**。`GOFLAGS=-p=2 make verify` 通过：Go race/构建/lint/generate、Web 类型/格式检查、53 项 Vitest 与 29 项 Chromium（1.2 分钟）。尚未提交、推送或部署。

@@ -196,11 +196,30 @@ test('manual run reads branches, dated commits and workflows from the repository
   )
   await expect(page.getByLabel('工作流路径')).toHaveValue('.github/workflows/health.yml')
   await expect(page.getByLabel('工作流 YAML', { exact: true })).toHaveValue(/health-verified/)
+  await expect(page.getByLabel('触发类型')).toHaveValue('push')
   await page.getByRole('button', { name: /填入最近一次/ }).click()
   await expect(page.getByLabel('Git ref')).toHaveValue('refs/heads/main')
   await expect(page.getByLabel('Commit')).toHaveValue(mainSHA)
   await expect(page.getByLabel('工作流路径')).toHaveValue('.github/workflows/ci.yml')
   await expect(page.getByLabel('工作流 YAML', { exact: true })).toHaveValue(/git-verified/)
+})
+
+test('manual run warns when workflow triggers exclude the selected ref', async ({ page }) => {
+  await page.goto('/runs/new')
+  await expect(page.getByLabel('工作流路径')).toHaveValue('.github/workflows/ci.yml')
+  await expect(page.getByLabel('触发类型')).toHaveValue('workflow_dispatch')
+  await page.getByLabel('工作流路径').selectOption('.github/workflows/main-excluded.yml')
+  await expect(
+    page.getByRole('status').filter({ hasText: '当前工作流与触发条件不匹配' }),
+  ).toBeVisible()
+  const create = page.getByRole('button', { name: '创建运行', exact: true })
+  await expect(create).toBeDisabled()
+  await page
+    .getByLabel('工作流 YAML', { exact: true })
+    .fill(
+      'name: Manual override\non: workflow_dispatch\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo edited\n',
+    )
+  await expect(create).toBeEnabled()
 })
 
 test('variables and write-only secrets can be added, edited and removed', async ({ page }) => {

@@ -297,6 +297,11 @@ export interface WorkflowConfig {
   enabled: boolean
   source: string
 }
+export interface InspectedWorkflow extends WorkflowConfig {
+  events?: string[]
+  manual_events?: string[]
+  manual_checked?: boolean
+}
 export interface Management {
   version: number
   repositories: RepositoryConfig[]

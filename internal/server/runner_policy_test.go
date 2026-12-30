@@ -220,3 +220,21 @@ func TestRunnerRoutingReadiness(t *testing.T) {
 		t.Fatal(why)
 	}
 }
+
+func TestRunnerRoutingDefaultsToDeviceReportedProfile(t *testing.T) {
+	h := policyHarness(t)
+	h.actPoll("a", 204)
+	var view routingView
+	data := h.policyRequest("GET", "/api/runner-routing?runner="+macProfile, nil, 200)
+	if err := json.Unmarshal(data, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Profile != "linux-amd64-wsl2" {
+		t.Fatalf("default profile = %q, want device label linux-amd64-wsl2", view.Profile)
+	}
+	// Without a selected device the legacy default remains ubuntu-latest.
+	data = h.policyRequest("GET", "/api/runner-routing", nil, 200)
+	if err := json.Unmarshal(data, &view); err != nil || view.Profile != "ubuntu-latest" {
+		t.Fatalf("legacy default = %q, %v", view.Profile, err)
+	}
+}

@@ -141,15 +141,35 @@ func (s *Server) explainRoute(d routingDevice, repo RepositoryConfig, plan run.P
 	return out
 }
 
+func (s *Server) defaultRoutingProfile(profiles []string, runnerID string) string {
+	if runnerID != "" {
+		s.runnerMu.Lock()
+		labels := append([]string(nil), s.runnerLabels[runnerID]...)
+		if len(labels) == 0 {
+			labels = append(labels, s.runners[runnerID].Labels...)
+		}
+		s.runnerMu.Unlock()
+		for _, label := range labels {
+			if slices.Contains(profiles, label) {
+				return label
+			}
+		}
+	}
+	if len(profiles) == 0 {
+		return ""
+	}
+	if slices.Contains(profiles, "ubuntu-latest") {
+		return "ubuntu-latest"
+	}
+	return profiles[0]
+}
+
 func (s *Server) runnerRouting(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	profiles := s.runnerProfiles()
 	label := q.Get("profile")
-	if label == "" && len(profiles) > 0 {
-		label = profiles[0]
-		if slices.Contains(profiles, "ubuntu-latest") {
-			label = "ubuntu-latest"
-		}
+	if label == "" {
+		label = s.defaultRoutingProfile(profiles, q.Get("runner"))
 	}
 	if !slices.Contains(profiles, label) || s.external == nil {
 		http.Error(w, "runner profile unavailable", http.StatusUnprocessableEntity)

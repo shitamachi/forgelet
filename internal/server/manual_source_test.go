@@ -117,6 +117,54 @@ func TestRepositorySourceEndpoints(t *testing.T) {
 	}
 }
 
+func TestInspectWorkflowsReportsDeclaredAndMatchingManualEvents(t *testing.T) {
+	h, fake := sourceHarness(t)
+	ci := "on:\n  push:\n    branches-ignore: [main]\n  pull_request:\n  workflow_call:\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo ok\n"
+	dispatch := "on:\n  workflow_dispatch:\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo ok\n"
+	paths := "on:\n  push:\n    paths: ['src/**']\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo ok\n"
+	fake.files = map[string][]byte{
+		".github/workflows/ci.yml":       []byte(ci),
+		".github/workflows/dispatch.yml": []byte(dispatch),
+		".github/workflows/paths.yml":    []byte(paths),
+	}
+	for _, tc := range []struct {
+		ref  string
+		ci   []string
+		want bool
+	}{
+		{ref: "refs/heads/main", ci: nil, want: true},
+		{ref: "refs/heads/feature/x", ci: []string{"push"}, want: true},
+		{ref: "", ci: nil, want: false},
+	} {
+		code, body := h.admin("POST", "/api/management/inspect", map[string]string{"repository": "me/repo", "sha": testSHA, "ref": tc.ref})
+		if code != 200 {
+			t.Fatalf("inspect ref=%q: %d %s", tc.ref, code, body)
+		}
+		var workflows []InspectedWorkflow
+		if err := json.Unmarshal(body, &workflows); err != nil {
+			t.Fatal(err)
+		}
+		if len(workflows) != 3 {
+			t.Fatalf("inspect ref=%q: %s", tc.ref, body)
+		}
+		byPath := map[string]InspectedWorkflow{}
+		for _, item := range workflows {
+			byPath[item.Path] = item
+		}
+		ciItem := byPath[".github/workflows/ci.yml"]
+		if strings.Join(ciItem.Events, ",") != "push,pull_request,workflow_call" || ciItem.ManualChecked != tc.want || strings.Join(ciItem.ManualEvents, ",") != strings.Join(tc.ci, ",") {
+			t.Fatalf("ci ref=%q: %+v", tc.ref, ciItem)
+		}
+		dispatchItem := byPath[".github/workflows/dispatch.yml"]
+		if tc.want && strings.Join(dispatchItem.ManualEvents, ",") != "workflow_dispatch" {
+			t.Fatalf("dispatch ref=%q: %+v", tc.ref, dispatchItem)
+		}
+		if pathsItem := byPath[".github/workflows/paths.yml"]; tc.want && len(pathsItem.ManualEvents) != 0 {
+			t.Fatalf("path filter without changed files became manual event: %+v", pathsItem)
+		}
+	}
+}
+
 func TestRepositorySourceValidationAuthorizationAndErrors(t *testing.T) {
 	h, fake := sourceHarness(t)
 	for _, path := range []string{

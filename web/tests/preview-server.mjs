@@ -275,24 +275,41 @@ const server = createServer(async (req, res) => {
       return json(state.management)
     }
     if (path === '/api/management/inspect') {
-      const source = (name, text) =>
-        `name: ${name}\non: push\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo ${text}\n`
+      const workflow = (file, name, on, text, events, manualEvents = events) => ({
+        repository: body.repository,
+        path: file,
+        enabled: true,
+        source: `name: ${name}\n${on}\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo ${text}\n`,
+        events,
+        manual_checked: Boolean(body.ref),
+        ...(body.ref ? { manual_events: manualEvents } : {}),
+      })
       if (body.sha === 'e'.repeat(40))
         return json([
-          {
-            repository: body.repository,
-            path: '.github/workflows/health.yml',
-            enabled: true,
-            source: source('Health workflow', 'health-verified'),
-          },
+          workflow(
+            '.github/workflows/health.yml',
+            'Health workflow',
+            'on: push',
+            'health-verified',
+            ['push'],
+          ),
         ])
       return json([
-        {
-          repository: body.repository,
-          path: '.github/workflows/ci.yml',
-          enabled: true,
-          source: source('Git workflow', 'git-verified'),
-        },
+        workflow(
+          '.github/workflows/ci.yml',
+          'Git workflow',
+          'on: [push, workflow_dispatch]',
+          'git-verified',
+          ['push', 'workflow_dispatch'],
+        ),
+        workflow(
+          '.github/workflows/main-excluded.yml',
+          'Branch workflow',
+          'on:\n  push:\n    branches-ignore: [main]',
+          'branch-verified',
+          ['push'],
+          [],
+        ),
       ])
     }
     let repositoryMatch = path.match(

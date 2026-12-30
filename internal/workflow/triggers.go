@@ -14,9 +14,11 @@ import (
 var ErrNotTriggered = errors.New("workflow does not match event")
 var ErrFilesRequired = errors.New("path filters require a complete changed-file list")
 
-func compileTrigger(node *yaml.Node, event run.Event) (run.Event, error) {
+var supportedTriggerNames = []string{"push", "pull_request", "workflow_dispatch", "workflow_call"}
+
+func triggerNodes(node *yaml.Node) (map[string]*yaml.Node, error) {
 	if node == nil {
-		return event, fmt.Errorf("workflow requires on: push, pull_request or workflow_dispatch")
+		return nil, fmt.Errorf("workflow requires on: push, pull_request or workflow_dispatch")
 	}
 	triggers := map[string]*yaml.Node{}
 	switch node.Kind {
@@ -25,30 +27,37 @@ func compileTrigger(node *yaml.Node, event run.Event) (run.Event, error) {
 	case yaml.SequenceNode:
 		for _, n := range node.Content {
 			if n.Tag != "!!str" {
-				return event, diagnostic(n, "trigger must be a string")
+				return nil, diagnostic(n, "trigger must be a string")
 			}
 			if _, exists := triggers[n.Value]; exists {
-				return event, diagnostic(n, "duplicate trigger")
+				return nil, diagnostic(n, "duplicate trigger")
 			}
 			triggers[n.Value] = nil
 		}
 	case yaml.MappingNode:
 		var err error
-		triggers, err = mapping(node, "push", "pull_request", "workflow_dispatch", "workflow_call")
+		triggers, err = mapping(node, supportedTriggerNames...)
 		if err != nil {
-			return event, err
+			return nil, err
 		}
 	default:
-		return event, diagnostic(node, "on must be an event name, list or mapping")
+		return nil, diagnostic(node, "on must be an event name, list or mapping")
 	}
 	if len(triggers) == 0 {
-		return event, diagnostic(node, "on requires at least one supported event")
+		return nil, diagnostic(node, "on requires at least one supported event")
 	}
-	for name, n := range triggers {
-		if name != "push" && name != "pull_request" && name != "workflow_dispatch" && name != "workflow_call" {
-			return event, diagnostic(node, "unsupported trigger %s", name)
+	for name := range triggers {
+		known := false
+		for _, supported := range supportedTriggerNames {
+			known = known || name == supported
 		}
-		if n == nil || n.Tag == "!!null" {
+		if !known {
+			return nil, diagnostic(node, "unsupported trigger %s", name)
+		}
+	}
+	for _, name := range supportedTriggerNames {
+		n, exists := triggers[name]
+		if !exists || n == nil || n.Tag == "!!null" {
 			continue
 		}
 		var allowed []string
@@ -64,20 +73,71 @@ func compileTrigger(node *yaml.Node, event run.Event) (run.Event, error) {
 		}
 		f, err := mapping(n, allowed...)
 		if err != nil {
-			return event, err
+			return nil, err
 		}
 		for _, key := range []string{"branches", "tags", "paths"} {
 			if f[key] != nil && f[key+"-ignore"] != nil {
-				return event, diagnostic(n, "%s and %s-ignore are mutually exclusive", key, key)
+				return nil, diagnostic(n, "%s and %s-ignore are mutually exclusive", key, key)
 			}
 			for _, suffix := range []string{"", "-ignore"} {
 				if f[key+suffix] != nil {
 					if _, err := patterns(f[key+suffix]); err != nil {
-						return event, err
+						return nil, err
 					}
 				}
 			}
 		}
+	}
+	return triggers, nil
+}
+
+// TriggerEvents returns supported trigger names declared by source in canonical order.
+func TriggerEvents(source []byte) ([]string, error) {
+	doc, err := workflowDocument(source)
+	if err != nil {
+		return nil, err
+	}
+	root, err := mapping(doc.Content[0], "name", "on", "env", "jobs", "concurrency", "permissions", "defaults", "run-name")
+	if err != nil {
+		return nil, err
+	}
+	triggers, err := triggerNodes(root["on"])
+	if err != nil {
+		return nil, err
+	}
+	events := make([]string, 0, len(triggers))
+	for _, name := range supportedTriggerNames {
+		if _, ok := triggers[name]; ok {
+			events = append(events, name)
+		}
+	}
+	return events, nil
+}
+
+// EventMatches reports whether event satisfies the workflow's declared triggers and filters.
+func EventMatches(source []byte, event run.Event) (bool, error) {
+	doc, err := workflowDocument(source)
+	if err != nil {
+		return false, err
+	}
+	root, err := mapping(doc.Content[0], "name", "on", "env", "jobs", "concurrency", "permissions", "defaults", "run-name")
+	if err != nil {
+		return false, err
+	}
+	_, err = compileTrigger(root["on"], event)
+	if errors.Is(err, ErrNotTriggered) || errors.Is(err, ErrFilesRequired) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func compileTrigger(node *yaml.Node, event run.Event) (run.Event, error) {
+	triggers, err := triggerNodes(node)
+	if err != nil {
+		return event, err
 	}
 	name := event.Name
 	if name == "" {
@@ -88,7 +148,6 @@ func compileTrigger(node *yaml.Node, event run.Event) (run.Event, error) {
 		return event, ErrNotTriggered
 	}
 	fields := map[string]*yaml.Node{}
-	var err error
 	if n != nil && n.Tag != "!!null" {
 		fields, err = mapping(n)
 		if err != nil {

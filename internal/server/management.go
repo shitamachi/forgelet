@@ -31,6 +31,12 @@ type WorkflowConfig struct {
 	Enabled     bool     `json:"enabled"`
 	Source      string   `json:"source"`
 }
+type InspectedWorkflow struct {
+	WorkflowConfig
+	Events        []string `json:"events,omitempty"`
+	ManualEvents  []string `json:"manual_events,omitempty"`
+	ManualChecked bool     `json:"manual_checked,omitempty"`
+}
 type Management struct {
 	Version      int                `json:"version"`
 	Repositories []RepositoryConfig `json:"repositories"`
@@ -248,6 +254,7 @@ func (s *Server) inspectWorkflows(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Repository string `json:"repository"`
 		SHA        string `json:"sha"`
+		Ref        string `json:"ref"`
 	}
 	if err := decode(w, r, &input, 4096); err != nil || !s.allowed(input.Repository) || !shaPattern.MatchString(input.SHA) {
 		http.Error(w, "registered repository and full SHA required", 400)
@@ -273,11 +280,28 @@ func (s *Server) inspectWorkflows(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read workflows with this GitHub App installation", http.StatusBadGateway)
 		return
 	}
-	result := []WorkflowConfig{}
+	result := []InspectedWorkflow{}
 	for p, b := range files {
-		result = append(result, WorkflowConfig{Repository: input.Repository, Path: p, Source: string(b), Enabled: true})
+		item := InspectedWorkflow{WorkflowConfig: WorkflowConfig{Repository: input.Repository, Path: p, Source: string(b), Enabled: true}}
+		if events, err := workflow.TriggerEvents(b); err == nil {
+			item.Events = events
+			if input.Ref != "" {
+				item.ManualChecked = true
+				for _, name := range events {
+					switch name {
+					case "workflow_dispatch":
+						item.ManualEvents = append(item.ManualEvents, name)
+					case "push":
+						if matched, matchErr := workflow.EventMatches(b, run.Event{Name: "push", Ref: input.Ref}); matchErr == nil && matched {
+							item.ManualEvents = append(item.ManualEvents, name)
+						}
+					}
+				}
+			}
+		}
+		result = append(result, item)
 	}
-	slices.SortFunc(result, func(a, b WorkflowConfig) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(result, func(a, b InspectedWorkflow) int { return strings.Compare(a.Path, b.Path) })
 	writeJSON(w, 200, result)
 }
 
