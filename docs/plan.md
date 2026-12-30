@@ -457,3 +457,9 @@ owner 确认后以原计划重跑 `c3923ef42544c4cbfed1d75e2f59a526`，test 九�
 - [x] 增加适配器、服务端和 Chromium 行为测试；Go race、lint、generate、Web 类型/格式、Vitest 与浏览器测试通过。未跑完整 Testcontainers。
 - [x] 已合并并推送 `main`（`6de388f`），部署到 homelab；`make verify` 通过，线上手动运行读取 `forgelet-e2e-app` 分支、提交与工作流 smoke 成功。
 - [x] 修复工作流自动载入后的触发类型不匹配：按工作流 `on:` 声明与当前 ref 计算可用手动事件，自动选择/提示并支持编辑 YAML 后继续。
+
+### 15.21 手动运行触发修复与 Mac Runner 调度预览（2026-12-30）
+
+- [x] 修复自动载入工作流后的触发类型不匹配：按 `on:` 声明与当前 ref 计算可用手动事件，自动选择/提示并支持编辑 YAML 后继续。
+- [x] 调度预览未指定环境时默认采用所选设备最近上报的兼容环境；Mac 默认 `macos-arm64`，无设备才回退 `ubuntu-latest`。
+- [x] 恢复 Mac Runner 常驻运行并修正 act 容器镜像引用；线上核实 Mac 在线、13 个仓库在默认环境可运行、Windows 标签与策略不变。
