@@ -274,16 +274,71 @@ const server = createServer(async (req, res) => {
       }
       return json(state.management)
     }
-    if (path === '/api/management/inspect')
+    if (path === '/api/management/inspect') {
+      const source = (name, text) =>
+        `name: ${name}\non: push\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo ${text}\n`
+      if (body.sha === 'e'.repeat(40))
+        return json([
+          {
+            repository: body.repository,
+            path: '.github/workflows/health.yml',
+            enabled: true,
+            source: source('Health workflow', 'health-verified'),
+          },
+        ])
       return json([
         {
           repository: body.repository,
           path: '.github/workflows/ci.yml',
           enabled: true,
-          source:
-            'name: Git workflow\non: push\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo git-verified\n',
+          source: source('Git workflow', 'git-verified'),
         },
       ])
+    }
+    let repositoryMatch = path.match(
+      /^\/api\/repositories\/[^/]+\/[^/]+\/(branches|commits)(?:\/([a-f0-9]{40}))?$/,
+    )
+    if (repositoryMatch) {
+      const mainSHA = 'f83d205c4141b9d3a514677bf103d81f5ec192f1'
+      const branchSHA = 'e'.repeat(40)
+      const commits = [
+        {
+          sha: mainSHA,
+          date: '2026-12-30T02:10:00Z',
+          author: 'Alice',
+          message: 'Update gateway',
+        },
+        {
+          sha: 'c'.repeat(40),
+          date: '2026-12-29T10:15:00Z',
+          author: 'Bob',
+          message: 'Older change',
+        },
+        {
+          sha: branchSHA,
+          date: '2026-12-28T09:05:00Z',
+          author: 'Carol',
+          message: 'Health check branch',
+        },
+      ]
+      if (repositoryMatch[1] === 'branches')
+        return json({
+          default_branch: 'main',
+          branches: [
+            { name: 'main', sha: mainSHA },
+            { name: 'feat/health-check', sha: branchSHA },
+          ],
+        })
+      if (repositoryMatch[2]) {
+        const found = commits.find((item) => item.sha === repositoryMatch[2])
+        return found ? json(found) : plain('commit not found', 404)
+      }
+      return json(
+        url.searchParams.get('ref') === 'refs/heads/feat/health-check'
+          ? commits.filter((item) => item.sha === branchSHA)
+          : commits.filter((item) => item.sha !== branchSHA),
+      )
+    }
     if (path === '/api/config') return json(state.config)
     if (path === '/api/status') return json(state.status)
     if (path === '/api/events') return json(state.events)

@@ -55,6 +55,18 @@ https.createServer({key: fs.readFileSync('/tls/tls.key'), cert: fs.readFileSync(
     });return;
   }
   if (url.pathname === '/repos/test/project/git/ref/heads/main') return send({object:{sha:fs.existsSync('/fixture-state/source-head')?fs.readFileSync('/fixture-state/source-head','utf8').trim():'a'.repeat(40)}});
+  if (url.pathname === '/repos/test/project/branches') return send([
+    {name:'main',commit:{sha:'a'.repeat(40)}},
+    {name:'pr-12',commit:{sha:'e'.repeat(40)}},
+  ]);
+  if (/^\/repos\/test\/project\/commits\/[a-f0-9]{40}$/.test(url.pathname)) {
+    const sha = url.pathname.split('/').at(-1);
+    return send({sha,commit:{author:{name:'Forgelet Test',date:'2026-12-30T02:10:00Z'},committer:{name:'Forgelet Test',date:'2026-12-30T02:10:00Z'},message:'Fixture commit '+sha.slice(0,8)}});
+  }
+  if (url.pathname === '/repos/test/project/commits') return send([
+    {sha:'a'.repeat(40),commit:{author:{name:'Forgelet Test',date:'2026-12-30T02:10:00Z'},committer:{name:'Forgelet Test',date:'2026-12-30T02:10:00Z'},message:'Latest fixture commit'}},
+    {sha:'b'.repeat(40),commit:{author:{name:'Forgelet Test',date:'2026-12-29T02:10:00Z'},committer:{name:'Forgelet Test',date:'2026-12-29T02:10:00Z'},message:'Previous fixture commit'}},
+  ]);
   if (!/^(Bearer|token) integration-installation-token(?:-8)?$/i.test(req.headers.authorization || '')) return send({message: 'test auth required'}, 401);
   const businessRepo=url.pathname.match(/^\/repos\/shitamachi\/(steam-admin-web|steam-admin|steam-platform-web|steam-login|steam-api)$/)?.[1];
   if(businessRepo)return send({id:1001,name:businessRepo,full_name:'shitamachi/'+businessRepo,private:true,html_url:'https://github.com/shitamachi/'+businessRepo,default_branch:'main',description:'Original business workflow acceptance',license:null,owner:{login:'shitamachi'}});

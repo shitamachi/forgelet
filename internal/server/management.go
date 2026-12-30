@@ -257,12 +257,13 @@ func (s *Server) inspectWorkflows(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GitHub App is not configured", http.StatusServiceUnavailable)
 		return
 	}
-	var installation int64
+	var config RepositoryConfig
 	for _, repo := range s.management().Repositories {
 		if repo.Name == input.Repository {
-			installation = repo.InstallationID
+			config = repo
 		}
 	}
+	installation := installationForRepository(config, s.authorization.Load())
 	if installation <= 0 {
 		http.Error(w, "repository installation ID is required", 400)
 		return

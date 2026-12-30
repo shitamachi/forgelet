@@ -157,7 +157,7 @@ test('cancel, rerun and validated manual dispatch have durable visible outcomes'
   await page.getByRole('button', { name: '确认重新运行' }).click()
   await expect(page).toHaveURL(/\/runs\/rerun-/)
   await page.goto('/runs/new')
-  await page.getByLabel('Commit SHA').fill('a'.repeat(40))
+  await expect(page.getByLabel('Commit')).toHaveValue('f83d205c4141b9d3a514677bf103d81f5ec192f1')
   await page.getByLabel('Inputs（JSON）').fill('[]')
   await page.getByRole('button', { name: '创建运行', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Inputs 必须是 JSON 对象')
@@ -175,6 +175,32 @@ test('cancel, rerun and validated manual dispatch have durable visible outcomes'
       (c: { method: string; path: string }) => c.method === 'POST' && c.path === '/api/runs',
     ).body.inputs,
   ).toEqual({ environment: 'test' })
+})
+
+test('manual run reads branches, dated commits and workflows from the repository', async ({
+  page,
+}) => {
+  await page.goto('/runs/new')
+  const mainSHA = 'f83d205c4141b9d3a514677bf103d81f5ec192f1'
+  await expect(page.getByLabel('Git ref')).toHaveValue('refs/heads/main')
+  await expect(page.getByLabel('Commit')).toHaveValue(mainSHA)
+  await expect(page.getByLabel('Commit').locator('option:checked')).toContainText(
+    /\d{2}\/\d{2} \d{2}:\d{2} · f83d205c/,
+  )
+  await expect(page.getByLabel('工作流路径')).toHaveValue('.github/workflows/ci.yml')
+  await expect(page.getByLabel('工作流 YAML', { exact: true })).toHaveValue(/git-verified/)
+  await page.getByLabel('Git ref').selectOption('refs/heads/feat/health-check')
+  await expect(page.getByLabel('Commit')).toHaveValue('e'.repeat(40))
+  await expect(page.getByLabel('Commit').locator('option:checked')).toContainText(
+    /\d{2}\/\d{2} \d{2}:\d{2} · eeeeeeee/,
+  )
+  await expect(page.getByLabel('工作流路径')).toHaveValue('.github/workflows/health.yml')
+  await expect(page.getByLabel('工作流 YAML', { exact: true })).toHaveValue(/health-verified/)
+  await page.getByRole('button', { name: /填入最近一次/ }).click()
+  await expect(page.getByLabel('Git ref')).toHaveValue('refs/heads/main')
+  await expect(page.getByLabel('Commit')).toHaveValue(mainSHA)
+  await expect(page.getByLabel('工作流路径')).toHaveValue('.github/workflows/ci.yml')
+  await expect(page.getByLabel('工作流 YAML', { exact: true })).toHaveValue(/git-verified/)
 })
 
 test('variables and write-only secrets can be added, edited and removed', async ({ page }) => {
@@ -736,7 +762,7 @@ test('manual admission waits for confirmed authorization and keeps edited instal
     },
   })
   await page.goto('/runs/new')
-  await page.getByLabel('Commit SHA').fill('a'.repeat(40))
+  await expect(page.getByLabel('Commit')).toHaveValue('f83d205c4141b9d3a514677bf103d81f5ec192f1')
   await page.getByLabel('GitHub installation ID', { exact: true }).fill('0')
   await expect(page.getByRole('button', { name: '创建运行', exact: true })).toBeDisabled()
   await expect(page.getByRole('status').filter({ hasText: '授权变更确认中' })).toBeVisible()
@@ -1077,8 +1103,10 @@ test('manual push ignores stale dispatch inputs and repository shortcuts preserv
   request,
 }) => {
   await page.goto('/runs/new')
+  await expect(page.getByLabel('Commit')).toHaveValue('f83d205c4141b9d3a514677bf103d81f5ec192f1')
   await page.getByRole('button', { name: /填入最近一次/ }).click()
-  await expect(page.getByLabel('Commit SHA')).toHaveValue(/^[a-f0-9]{40}$/)
+  await expect(page.getByLabel('Commit')).toHaveValue('f83d205c4141b9d3a514677bf103d81f5ec192f1')
+  await expect(page.getByLabel('Git ref')).toHaveValue('refs/heads/main')
   await page.getByLabel('Inputs（JSON）').fill('not JSON')
   await page.getByLabel('触发类型').selectOption('push')
   await expect(page.getByLabel('Inputs（JSON）')).toBeHidden()

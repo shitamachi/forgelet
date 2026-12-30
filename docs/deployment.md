@@ -552,6 +552,8 @@ forgelet_api 'https://localhost:8443/api/deployments?page=1&size=20&target=homel
 
 `page` 从 1 开始，`size` 默认 20，最大 100。响应包含 `items`、`total`、`page`、`size`、`until` 和 `choices`（保留记录中的仓库或目标，包含已移除的项目）。超过末页时返回最后一页。继续翻页应将首次响应中的 `until` 按 URL 参数编码后带回，它固定记录创建时间的上界，不冻结运行状态。清理历史后总数仍可变化。
 
+Web 的「手动运行」在配置 GitHub App 后会从所选仓库读取分支列表、当前 ref 的最近提交（带日期）以及该提交 `.github/workflows/` 下的 YAML：选择分支后自动载入最新提交，选择提交后载入工作流列表，选择工作流后将其源码放入编辑区（仍可修改后运行）。「填入最近一次运行的提交」按所选仓库的最新运行记录填入 SHA、ref 与工作流路径，即使该提交已不在当前分支的近期提交中也会按 SHA 补齐日期。读取失败或未配置 GitHub App 时保留手动输入 ref、完整 SHA、路径与 YAML。
+
 通用参数包括 `q`（关键词）、`state`（具体状态或 `active`、`issues`）、`repo`（来源仓库全名）、`days`（最近 1 到 3650 天）。运行可用 `workflow` 指定完整相对路径。发布可用 `target` 或 `run_id` 精确筛选。不带 `page` 时沿用旧的列表响应和最近 100 条上限，筛选需要带上 `page`。保留期外已清理的记录无法检索。
 
 ## 查看步骤与日志

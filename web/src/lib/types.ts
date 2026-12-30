@@ -327,6 +327,20 @@ export interface GitHubConnection {
   }[]
   repositories: GitHubRepository[]
 }
+export interface RepositoryBranch {
+  name: string
+  sha: string
+}
+export interface RepositoryBranches {
+  default_branch: string
+  branches: RepositoryBranch[]
+}
+export interface RepositoryCommit {
+  sha: string
+  date: string
+  author: string
+  message: string
+}
 export interface GitHubPreview {
   repository: GitHubRepository
   sha: string

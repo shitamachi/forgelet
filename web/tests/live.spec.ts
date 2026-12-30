@@ -12,7 +12,7 @@ test('embedded console controls real k3s runs, logs, artifacts and cancellation 
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto('/runs/new')
   await expect(page.getByRole('heading', { name: '手动运行', exact: true })).toBeVisible()
-  await page.getByLabel('Commit SHA').fill('a'.repeat(40))
+  await expect(page.getByLabel('Commit')).toHaveValue('a'.repeat(40))
   await page.getByLabel('GitHub installation ID').fill('0')
   await page.getByLabel('工作流 YAML', { exact: true }).fill(`name: Browser integration
 on: workflow_dispatch
@@ -75,7 +75,7 @@ jobs:
     .poll(async () => ((await (await request.get(`/api/runs/${rerunID}`)).json()) as Run).state)
     .toBe('success')
   await page.goto('/runs/new')
-  await page.getByLabel('Commit SHA').fill('a'.repeat(40))
+  await expect(page.getByLabel('Commit')).toHaveValue('a'.repeat(40))
   await page.getByLabel('GitHub installation ID').fill('0')
   await page
     .getByLabel('工作流 YAML', { exact: true })

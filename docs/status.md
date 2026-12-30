@@ -1758,3 +1758,9 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **自动验证**。在干净提交 `0043404` 执行 `GOFLAGS=-p=2 make verify` 通过：构建、Go race 单测与进程内集成、lint、generate、Web 类型/格式检查、53 项 Vitest 和 27 项 Chromium（1.1 分钟）。本轮未重跑完整 Testcontainers。
 - **生产部署**。从干净提交构建 linux/amd64 server，以原运行镜像 `2d819faa…` 为基座追加二进制层，发布 `zot.k.mygo.rocks/forgelet/server@sha256:383386276edddcda689de957df2cad2cc21d91ccac15a8d7e4f685cfaf2cc24a` 并回读层与本地二进制逐字节比对。10:27 确认无活跃运行或执行 Pod，备份 `backup-0463b4c9f48a88fcb0d882352ab220fe.db`（quick_check 正常，schema 8），仅替换 Deployment 镜像。10:27:41 健康检查 200，新 Pod `forgelet-5889d75f57-784fd`（UID `d1bd5bd2-9d19-490c-9c2f-51701d819c49`）零重启，容器内 `/usr/local/bin/forgelet` SHA-256 `bdaa6cf2ab3f9162f2f1a449f14dc83d0814cde422804ae69ff9d544807ff0a2` 与本地一致。
 - **部署核对**。管理配置 v48、ConfigMap、设备标签/暂停状态/凭据版本逐项不变；13 个仓库 GitHub 授权正常，`windows-wslc-01` 在线。7 组 Runner 路由预览与升级前一致（策略、环境与分派结果未变）。未触发、取消或重跑业务任务。回滚镜像为 `2d819faa…`；备份、镜像层和日志保存在 `/Volumes/Dev/forgelet-proofs/main-deploy-20261230`。
+
+## 2026-12-30（北京时间）手动运行读取仓库分支、提交与工作流
+
+- **实现**。GitHub 源适配器新增有界的分支列表、按 ref 读取提交（作者/提交者时间、首行消息）和按 SHA 读取单个提交；控制面新增只读接口 `GET /api/repositories/{owner}/{repo}/branches`、`GET .../commits?ref=...&limit=30`、`GET .../commits/{sha}`，安装 ID 与授权仍按管理配置和已发现的 GitHub 授权快照解析，`/api/management/inspect` 同样支持从授权快照解析安装 ID。不新增权限、持久化字段或常驻组件。
+- **Web 手动运行**。`Git ref` 从仓库分支读取并默认选中默认分支；`Commit` 从当前 ref 的提交列表选择，选项显示本地日期、短 SHA 和提交消息；`工作流路径` 在选定提交上读取 `.github/workflows/*.y*ml`，选择后自动载入 YAML 编辑区。切换分支会重新读取提交并自动选择最新提交，切换提交会刷新工作流列表。最近一次运行改为按仓库查询最新运行记录（不依赖最近 100 条全局列表），点击后填入该运行的 SHA/ref/工作流路径，并保留不在当前提交窗口内的提交选项（按 SHA 读取日期）。GitHub App 不可用或读取失败时保留手动输入字段与默认 YAML。
+- **自动测试**。新增 GitHub 适配器分页/校验/日期/精确提交测试，服务端接口授权、安装快照回退、参数校验与错误分支测试；Web 增加分支切换、带日期提交选择、工作流自动载入及最近运行提交回填的 Chromium 用例。Go race 测试、lint、generate、Web 类型/格式检查、53 项 Vitest 与 28 项 Chromium（1.1 分钟）通过。未运行完整 Testcontainers。

@@ -6,9 +6,12 @@ import type {
   Event,
   LogChunk,
   ManualRun,
+  RepositoryBranches,
+  RepositoryCommit,
   Run,
   Runner,
   RunnerCredential,
+  WorkflowConfig,
 } from './types'
 
 export class APIError extends Error {
@@ -100,11 +103,29 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(value),
     }),
-  inspect: (repository: string, sha: string) =>
-    request<import('./types').WorkflowConfig[]>('/management/inspect', {
+  inspect: (repository: string, sha: string, signal?: AbortSignal) =>
+    request<WorkflowConfig[]>('/management/inspect', {
       method: 'POST',
       body: JSON.stringify({ repository, sha }),
+      signal,
     }),
+  repositoryBranches: (repo: string, signal?: AbortSignal) =>
+    request<RepositoryBranches>(`/repositories/${repo.split('/').map(part).join('/')}/branches`, {
+      signal,
+    }),
+  repositoryCommits: (repo: string, ref: string, signal?: AbortSignal) =>
+    request<RepositoryCommit[]>(
+      `/repositories/${repo.split('/').map(part).join('/')}/commits?ref=${part(ref)}&limit=30`,
+      { signal },
+    ),
+  repositoryCommit: (repo: string, sha: string, signal?: AbortSignal) =>
+    request<RepositoryCommit>(
+      `/repositories/${repo.split('/').map(part).join('/')}/commits/${part(sha)}`,
+      { signal },
+    ),
+  latestRun: async (repo: string, signal?: AbortSignal) =>
+    (await request<{ items: Run[] }>(`/runs?page=1&size=1&repo=${part(repo)}`, { signal }))
+      .items[0],
   config: (signal?: AbortSignal) => request<Configuration>('/config', { signal }),
   runners: (signal?: AbortSignal) => request<Runner[]>('/runners', { signal }),
   pairings: (signal?: AbortSignal) =>

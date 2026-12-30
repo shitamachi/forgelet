@@ -449,3 +449,9 @@ owner 确认后以原计划重跑 `c3923ef42544c4cbfed1d75e2f59a526`，test 九�
 - [x] 从远端拉取并快进 `main`；把 `fix/delivery-reconciliation` 的既有提交与 15.15–15.18 的未提交工作提交后快进 `main`，推送 `origin/main`。
 - [x] 干净提交上运行 `GOFLAGS=-p=2 make verify` 通过（构建、Go race、lint、generate、Web 单测与 27 项浏览器测试）。
 - [x] 从干净提交构建 linux/amd64 server 并发布镜像，备份 SQLite 后仅更新线上 Deployment；核对健康、二进制摘要、管理配置、授权、设备和路由预览未变化。
+
+### 15.20 手动运行读取仓库分支、提交与工作流（2026-12-30）
+
+- [x] GitHub 适配器与控制面提供有界的分支、提交（带日期）和单提交读取接口；安装与授权沿用现有快照，不新增持久化字段。
+- [x] 手动运行页从仓库选择分支、带日期的提交和提交内工作流 YAML；保留最近一次运行提交回填，并按仓库查询最新运行记录。
+- [x] 增加适配器、服务端和 Chromium 行为测试；Go race、lint、generate、Web 类型/格式、Vitest 与浏览器测试通过。未跑完整 Testcontainers。
