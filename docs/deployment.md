@@ -236,7 +236,7 @@ Content-Type: application/json
 
 ### steam-admin-web 日常发布与回滚
 
-主分支 push 使用 `.github/workflows/image-mac.yml`。现有 `runs-on: macos-admin-web` 通过升级兼容继续路由到共享 macOS 队列。本机先确保 OrbStack 可用，再从 Finder 的「应用程序」打开 Forgelet Runner，点「开启」。本机连接配置引用原设备凭据、`forgelet-admin-web-mac` builder，以及有权推送 `zot.k.mygo.rocks/forgelet/apps/steam-admin-web` 的专用 Docker 配置。若控制台暂停了该设备，从“设备管理”恢复调度。轮换凭据后，将新凭据写入原私有文件并保持 `0600`，然后在 App 重新开启。
+主分支 push 使用 `.github/workflows/image-mac.yml`，`runs-on` 为共享 macOS 队列标签 `macos-arm64`。控制面 `external_builds` 须为来源仓库 `shitamachi/steam-admin-web`、该 workflow 和 `refs/heads/main` 配置 `image: zot.k.mygo.rocks/forgelet/apps/steam-admin-web` 及 `platform: linux/amd64`。本机通过用户 LaunchAgent `dev.forgelet.runner-worker` 常驻运行安装版 `forgelet-runner`（保留原设备凭据、`forgelet-admin-web-mac` builder 和有权推送该镜像路径的专用 Docker 配置）；worker 环境须包含 `/usr/local/bin` 以便探测 `docker buildx` 平台，builder 启动后配置 Docker Hub 镜像 `docker.m.daocloud.io` 并保持运行。若控制台暂停了该设备，从“设备管理”恢复调度。轮换凭据后，将新凭据写入原私有文件并保持 `0600`，然后重启 worker。
 
 合并或推送到 `main` 后，在 Forgelet 的运行记录中查看「Mac daily release」。Mac 在镜像构建阶段执行类型检查、单测、前端构建和生成文件一致性检查。Forgelet 核验 Zot digest 后创建 GitOps 提交。发布页显示「已部署」后，核对 Flux revision 和 `https://steam-admin.k.mygo.rocks/`。Mac 离线时，已触发的任务留在队列。PR 检查沿用 `ci.yml`，版本标签和手动构建沿用 `image.yml`。
 

@@ -463,3 +463,9 @@ owner 确认后以原计划重跑 `c3923ef42544c4cbfed1d75e2f59a526`，test 九�
 - [x] 修复自动载入工作流后的触发类型不匹配：按 `on:` 声明与当前 ref 计算可用手动事件，自动选择/提示并支持编辑 YAML 后继续。
 - [x] 调度预览未指定环境时默认采用所选设备最近上报的兼容环境；Mac 默认 `macos-arm64`，无设备才回退 `ubuntu-latest`。
 - [x] 恢复 Mac Runner 常驻运行并修正 act 容器镜像引用；线上核实 Mac 在线、13 个仓库在默认环境可运行、Windows 标签与策略不变。
+
+### 15.22 steam-admin-web main 发布链路（2026-12-30）
+
+- [x] `image-mac.yml` 改用共享 `macos-arm64` 队列标签，并推送 `main` 验证真实 webhook 触发。
+- [x] 控制面补齐 `external_builds`，恢复 Mac worker 构建平台探测、Buildx 镜像与运行状态。
+- [x] 对齐 GitOps `admin-web` 镜像仓库并验证 Forgelet 发布记录、Flux、Deployment 与 `/healthz` 全部通过。
