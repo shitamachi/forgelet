@@ -1764,3 +1764,10 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **实现**。GitHub 源适配器新增有界的分支列表、按 ref 读取提交（作者/提交者时间、首行消息）和按 SHA 读取单个提交；控制面新增只读接口 `GET /api/repositories/{owner}/{repo}/branches`、`GET .../commits?ref=...&limit=30`、`GET .../commits/{sha}`，安装 ID 与授权仍按管理配置和已发现的 GitHub 授权快照解析，`/api/management/inspect` 同样支持从授权快照解析安装 ID。不新增权限、持久化字段或常驻组件。
 - **Web 手动运行**。`Git ref` 从仓库分支读取并默认选中默认分支；`Commit` 从当前 ref 的提交列表选择，选项显示本地日期、短 SHA 和提交消息；`工作流路径` 在选定提交上读取 `.github/workflows/*.y*ml`，选择后自动载入 YAML 编辑区。切换分支会重新读取提交并自动选择最新提交，切换提交会刷新工作流列表。最近一次运行改为按仓库查询最新运行记录（不依赖最近 100 条全局列表），点击后填入该运行的 SHA/ref/工作流路径，并保留不在当前提交窗口内的提交选项（按 SHA 读取日期）。GitHub App 不可用或读取失败时保留手动输入字段与默认 YAML。
 - **自动测试**。新增 GitHub 适配器分页/校验/日期/精确提交测试，服务端接口授权、安装快照回退、参数校验与错误分支测试；Web 增加分支切换、带日期提交选择、工作流自动载入及最近运行提交回填的 Chromium 用例。Go race 测试、lint、generate、Web 类型/格式检查、53 项 Vitest 与 28 项 Chromium（1.1 分钟）通过。未运行完整 Testcontainers。
+
+## 2026-12-30（北京时间）手动运行分支、提交与工作流选择上线
+
+- **提交与主分支**。`feat/manual-run-pickers` 提交为 `6de388f`，快进合并到 `main` 并推送 `origin/main`（`6ebba99..6de388f`）。
+- **自动验证**。`GOFLAGS=-p=2 make verify` 通过：干净构建、Go race 测试、lint、generate、Web 类型/格式检查、53 项 Vitest 与 28 项 Chromium（1.2 分钟）。未重跑完整 Testcontainers。
+- **生产部署**。从干净提交 `6de388f` 构建 linux/amd64 server，以当前镜像为基座追加二进制层发布 `zot.k.mygo.rocks/forgelet/server@sha256:60da8b2c93c8d258dc4173789a502f366e3d55391f88e84fdf749579acb030ee`；层回读逐字节核对。11:54 确认队列空闲，备份 `backup-631b5ca5a0fdb8f89d99174b31c1ec37.db`（quick_check 正常，schema 8）后仅替换 Deployment 镜像；11:54 滚动完成，`/healthz` 返回 `ok`，新 Pod `forgelet-ccc899bb4-gn44n`（UID `f06d74fb-8991-4b57-a1a0-d8589c4e9231`）零重启，容器内 SHA-256 `d6b29a5b66982d87a173e1fa2b2af9b5f79f2cb00abce02c7d17db370d21b5be` 与本地一致。
+- **上线后检查**。管理版本 v48、ConfigMap、Runner 标签/暂停状态/凭据版本及 13 个仓库授权不变；windows-wslc-01 在线，路由预览与升级前一致。对 `shitamachi/forgelet-e2e-app` 实际读取分支（`main`、`codex/mac-amd64-pilot`）、提交（最新 `7f31a493`，带日期）和 4 个工作流路径均成功。未触发或取消业务任务。证据在 `/Volumes/Dev/forgelet-proofs/manual-pickers-20261230`，回滚镜像为 `zot.k.mygo.rocks/forgelet/server@sha256:383386276edddcda689de957df2cad2cc21d91ccac15a8d7e4f685cfaf2cc24a`。

@@ -455,3 +455,4 @@ owner 确认后以原计划重跑 `c3923ef42544c4cbfed1d75e2f59a526`，test 九�
 - [x] GitHub 适配器与控制面提供有界的分支、提交（带日期）和单提交读取接口；安装与授权沿用现有快照，不新增持久化字段。
 - [x] 手动运行页从仓库选择分支、带日期的提交和提交内工作流 YAML；保留最近一次运行提交回填，并按仓库查询最新运行记录。
 - [x] 增加适配器、服务端和 Chromium 行为测试；Go race、lint、generate、Web 类型/格式、Vitest 与浏览器测试通过。未跑完整 Testcontainers。
+- [x] 已合并并推送 `main`（`6de388f`），部署到 homelab；`make verify` 通过，线上手动运行读取 `forgelet-e2e-app` 分支、提交与工作流 smoke 成功。
