@@ -1751,3 +1751,10 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **线上只读复查**。新列表 153 次运行，旧调用仍为 100 次。实际跳到第 8 页共 13 条，打开最早的运行，返回列表保留页码，再按 ID 搜索唯一结果。核对 10 条发布及目标筛选、10 个发布目标、20 条工作流列表项、13 个接入仓库。添加仓库在 64 个候选中翻页并按可见性筛选，1440px 与 390px 均为单一滚动区，五个列表在窄屏无页面横向溢出。
 - **上次业务重跑结果**。本次升级前，上轮恢复的 [steam-tasks 运行](https://forgelet.k.mygo.rocks/runs/0fc05459e720905efdd0a2bf591ef700?job=9de80ddc3da9129d5c427357&step=__step_8) 已在 Windows 的第 8 步单元和竞态检查中失败，日志报告 `TestMetadataRolesUseDedicatedValkeyAndCloseIt` 失败。此次只记录结果，未修改业务仓库。
 - **切换后另有配置变化**。01:55:34 控制面升级核对时管理配置与 v46 基线逐项一致。01:56 再次读取时已为 v47，唯一配置差异是 `tasks` 目标不再指定 `workload_path`。线上页面验证拦截非 GET 请求，脚本没有提交管理配置。使用本地浏览器和隔离的模拟 API 将 v46 的同一目标打开后直接保存，核对原有字段均保留，含 Deployment 文件路径。未确认 v47 的修改来源，保留该版本。额外复查时短时间多次登录触发一次 HTTP 429，未影响已完成的部署和页面检查。01:58:08 复查登录成功，管理配置仍为上述 v47，设备设置不变，运行总数已增至 154。
+
+## 2026-12-30（北京时间）分支对齐 main 与线上部署
+
+- **对齐与推送**。从远端 fast-forward `main` 至 `535d7a9`，把 `fix/delivery-reconciliation` 上未推送的 6 个提交和 15.15–15.18 的未提交工作（Runner 策略与调度预览、工作台/步骤日志、分页历史与项目管理）提交为 `0043404`，再快进 `main` 并推送 `origin/main`（`535d7a9..0043404`）。
+- **自动验证**。在干净提交 `0043404` 执行 `GOFLAGS=-p=2 make verify` 通过：构建、Go race 单测与进程内集成、lint、generate、Web 类型/格式检查、53 项 Vitest 和 27 项 Chromium（1.1 分钟）。本轮未重跑完整 Testcontainers。
+- **生产部署**。从干净提交构建 linux/amd64 server，以原运行镜像 `2d819faa…` 为基座追加二进制层，发布 `zot.k.mygo.rocks/forgelet/server@sha256:383386276edddcda689de957df2cad2cc21d91ccac15a8d7e4f685cfaf2cc24a` 并回读层与本地二进制逐字节比对。10:27 确认无活跃运行或执行 Pod，备份 `backup-0463b4c9f48a88fcb0d882352ab220fe.db`（quick_check 正常，schema 8），仅替换 Deployment 镜像。10:27:41 健康检查 200，新 Pod `forgelet-5889d75f57-784fd`（UID `d1bd5bd2-9d19-490c-9c2f-51701d819c49`）零重启，容器内 `/usr/local/bin/forgelet` SHA-256 `bdaa6cf2ab3f9162f2f1a449f14dc83d0814cde422804ae69ff9d544807ff0a2` 与本地一致。
+- **部署核对**。管理配置 v48、ConfigMap、设备标签/暂停状态/凭据版本逐项不变；13 个仓库 GitHub 授权正常，`windows-wslc-01` 在线。7 组 Runner 路由预览与升级前一致（策略、环境与分派结果未变）。未触发、取消或重跑业务任务。回滚镜像为 `2d819faa…`；备份、镜像层和日志保存在 `/Volumes/Dev/forgelet-proofs/main-deploy-20261230`。
