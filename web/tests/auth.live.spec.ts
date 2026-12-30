@@ -53,9 +53,9 @@ test('admin initializes, links and logs in with GitHub, imports a repository and
   if (!consent) throw new Error('Testcontainers consent bridge required')
   expect((await request.post(consent)).status()).toBe(204)
   await page.getByRole('button', { name: '检查授权并启用', exact: true }).click()
-  await page.getByRole('button', { name: '检查默认分支 workflow', exact: true }).click()
+  await page.getByRole('button', { name: '检查默认分支工作流', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('检查通过')
-  await page.getByRole('button', { name: '运行此 workflow', exact: true }).click()
+  await page.getByRole('button', { name: '运行此工作流', exact: true }).click()
   await expect(page).toHaveURL(/\/runs\/[a-f0-9]+$/)
   const id = new URL(page.url()).pathname.split('/').at(-1)!
   await expect

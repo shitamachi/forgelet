@@ -37,7 +37,7 @@ export default function Overview() {
     <>
       <PageHeader
         title="工作台"
-        description="查看 CI 运行、GitOps 发布与集群调度状态。"
+        description="统计最近 100 次运行。点击状态可在全部保留记录中查看详情。"
         actions={
           <Link to="/runs/new" className="button button-primary">
             <Plus size={16} />
@@ -46,16 +46,30 @@ export default function Overview() {
         }
       />
       <section className="summary-strip" aria-label="运行概况">
-        <div>
+        <Link to="/runs" search={{ q: '', state: 'active', repo: 'all' }}>
           <span className="summary-icon">
             <CirclePlay size={20} />
           </span>
           <div>
             <span className="summary-value">{active.length}</span>
-            <span className="summary-label">进行中的运行</span>
+            <span className="summary-label">排队或执行中</span>
           </div>
-        </div>
-        <div>
+        </Link>
+        <Link to="/runs" search={{ q: '', state: 'issues', repo: 'all' }} className="issue-stat">
+          <span className="summary-icon">
+            <TriangleAlert size={20} />
+          </span>
+          <div>
+            <span className="summary-value">
+              {
+                complete.filter((r) => ['failure', 'timed_out', 'interrupted'].includes(r.state))
+                  .length
+              }
+            </span>
+            <span className="summary-label">失败、超时或中断</span>
+          </div>
+        </Link>
+        <Link to="/runs" search={{ q: '', state: 'all', repo: 'all' }}>
           <span className="summary-icon">
             <CheckCheck size={20} />
           </span>
@@ -63,10 +77,10 @@ export default function Overview() {
             <span className="summary-value">
               {complete.length ? `${Math.round((success / complete.length) * 100)}%` : '—'}
             </span>
-            <span className="summary-label">最近 {complete.length} 次完成的成功率</span>
+            <span className="summary-label">已结束 {complete.length} 次 · 成功率</span>
           </div>
-        </div>
-        <div>
+        </Link>
+        <Link to="/connections">
           <span className="summary-icon">
             <GitBranch size={20} />
           </span>
@@ -74,7 +88,7 @@ export default function Overview() {
             <span className="summary-value">{config.data?.repositories.length ?? '—'}</span>
             <span className="summary-label">已接入仓库</span>
           </div>
-        </div>
+        </Link>
       </section>
       {problems.length > 0 && (
         <div role="status" className="alert alert-warning">
@@ -85,7 +99,7 @@ export default function Overview() {
               {problems[0].repository}：{problems[0].error}
             </p>
           </div>
-          <Link to="/system" className="text-link">
+          <Link to="/system" search={{ errors: true }} hash="events" className="text-link">
             查看事件
           </Link>
         </div>
@@ -103,7 +117,7 @@ export default function Overview() {
         </section>
         <section className="panel deployment-summary">
           <div className="section-header">
-            <h2>部署目标</h2>
+            <h2>最近发布</h2>
             <Rocket size={18} />
           </div>
           {deployments.isError ? (
@@ -128,7 +142,7 @@ export default function Overview() {
               </Link>
             ))
           ) : (
-            <Empty title="还没有发布">成功运行中的 deploy step 会在这里生成发布记录。</Empty>
+            <Empty title="还没有发布">配置发布目标后，可从工作流发起部署。</Empty>
           )}
           <div className="panel-bottom">
             <Link to="/deployments" className="text-link">

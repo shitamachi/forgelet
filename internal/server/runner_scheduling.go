@@ -47,7 +47,7 @@ func (s *Server) stepAsideForPeer(ctx context.Context, runnerID string, capacity
 		if id == runnerID || !now.Before(ready.expiresAt) || s.runners[id].Paused {
 			continue
 		}
-		if !covers(ready.capacity.Labels, capacity.Labels) || !covers(ready.capacity.Platforms, capacity.Platforms) ||
+		if !covers(s.runners[id].Tags, s.runners[runnerID].Tags) || !covers(ready.capacity.Labels, capacity.Labels) || !covers(ready.capacity.Platforms, capacity.Platforms) ||
 			!covers(ready.capacity.Containers, capacity.Containers) {
 			continue
 		}
@@ -137,6 +137,7 @@ func (s *Server) reservePods(ctx context.Context, limit int, repos []string) ([]
 			if idle == nil {
 				idle = map[string]storage.RunnerCapacity{}
 			}
+			ready.capacity.Authorize = s.runnerFilter(id)
 			idle[id] = ready.capacity
 		}
 	}

@@ -81,14 +81,20 @@ func (s *Server) validateExternalPlans(plans []run.Plan) error {
 			}
 			continue
 		}
+		actFallback := fallback != "" && s.cfg.Profiles[fallback].Act != nil && s.cfg.RunnerActImage != ""
 		if p.EventName != "push" && p.EventName != "workflow_dispatch" || !strings.HasPrefix(p.Ref, "refs/heads/") {
+			// An act self-mapping only adds a device option for trusted branches.
+			// Other events keep the original Pod and its normal admission checks.
+			if actFallback && !p.External && p.RunnerContainer == nil && p.FallbackProfile == "" {
+				continue
+			}
 			return fmt.Errorf("external runner label %q requires an authorized branch push or manual run", p.Profile)
 		}
-		if fallback != "" && s.cfg.Profiles[fallback].Act != nil && s.cfg.RunnerActImage != "" {
+		if actFallback {
 			if p.Control != "" {
 				continue
 			}
-			if !s.runnerSecretsAllowed(p.Repository) {
+			if s.policyFor(p.Repository).restriction(p.Profile, true, usesRunnerSecrets(*p)) != "" {
 				if p.External {
 					return fmt.Errorf("act runner authorization revoked for %q", p.Repository)
 				}
@@ -112,10 +118,8 @@ func (s *Server) validateExternalPlans(plans []run.Plan) error {
 			p.Permissions["packages"] != "" || p.ImageMirrorsSelected {
 			return fmt.Errorf("external profile %q requires a standalone native workflow without package permissions", p.Profile)
 		}
-		if len(p.SecretNames) > 0 || len(p.SecretBindings) > 0 || len(p.RequiredSecrets) > 0 {
-			if !s.runnerSecretsAllowed(p.Repository) {
-				return fmt.Errorf("external profile %q needs %q in runner_secrets before repository secrets can run on a device", p.Profile, p.Repository)
-			}
+		if reason := s.policyFor(p.Repository).restriction(p.Profile, false, usesRunnerSecrets(*p)); reason != "" {
+			return fmt.Errorf("external profile %q denied for %q (%s); check Runner policy and runner_secrets", p.Profile, p.Repository, reason)
 		}
 		var buildStep string
 		var build *run.ExternalBuild
@@ -211,18 +215,6 @@ func (s *Server) validateExternalPlans(plans []run.Plan) error {
 		}
 	}
 	return nil
-}
-
-// runnerSecretsAllowed reports whether this repository opted in to using its
-// repository secrets on paired devices. A device is a personal machine, so the
-// gate is one line of configuration per repository; cluster Pods are unchanged.
-func (s *Server) runnerSecretsAllowed(repository string) bool {
-	for _, name := range s.cfg.RunnerSecrets {
-		if strings.EqualFold(name, repository) {
-			return true
-		}
-	}
-	return false
 }
 
 type externalJobRoute struct{}
@@ -350,7 +342,7 @@ func (s *Server) runnerPoll(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	job, err := s.external.ReserveExternal(r.Context(), limit, storage.ExternalReservation{
-		RunnerID: runnerID, AttemptID: attempt, Repositories: repositories,
+		RunnerID: runnerID, AttemptID: attempt, Repositories: repositories, Authorize: s.runnerFilter(runnerID),
 		PodFirst: !s.preferRunner(), Platforms: platforms, Labels: labels, Containers: capacity.Containers,
 	})
 	if err != nil {
@@ -390,7 +382,7 @@ func (s *Server) runnerRenew(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	if !job.Plan.External || job.ExternalRunnerID() != runnerID || !s.allowed(job.Plan.Repository) {
+	if !job.Plan.External || job.ExternalRunnerID() != runnerID || !s.allowed(job.Plan.Repository) || !s.policyFor(job.Plan.Repository).permits(job.Plan, s.runners[runnerID].Tags) {
 		http.Error(w, "runner authorization expired", http.StatusForbidden)
 		return
 	}

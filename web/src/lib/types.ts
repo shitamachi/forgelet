@@ -164,7 +164,48 @@ export interface RunnerInfo {
   reported_at?: string
 }
 
+export type RunnerPolicy = {
+  mode: 'inherit' | 'pod' | 'limited' | 'trusted'
+  tags?: string[]
+  profiles?: string[]
+}
+export type RunnerMatch = {
+  state: 'ready' | 'waiting' | 'blocked'
+  reason: string
+  missing?: string[]
+  fallback: boolean
+}
+export type RoutingRepository = {
+  repository: string
+  policy?: RunnerPolicy
+  installed_trust: boolean
+  match: RunnerMatch
+}
+export type RunnerEnvironment = { name: string; act: boolean; fallback: boolean }
+export type RunnerRouting = {
+  environments: RunnerEnvironment[]
+  version: number
+  checked_at: string
+  profiles: string[]
+  profile: string
+  repositories: RoutingRepository[]
+  jobs: {
+    repository: string
+    workflow: string
+    job: string
+    id: string
+    run_id: string
+    ref: string
+    event: string
+    profile: string
+    secrets: boolean
+    actual: string
+    match: RunnerMatch
+  }[]
+}
 export interface Runner {
+  tags?: string[]
+  tag_version?: string
   name: string
   status: 'online' | 'offline' | 'busy' | 'paused'
   paused: boolean
@@ -243,6 +284,7 @@ export interface ManualRun {
 }
 
 export interface RepositoryConfig {
+  runner_policy?: RunnerPolicy
   repository_id?: number
   name: string
   installation_id: number

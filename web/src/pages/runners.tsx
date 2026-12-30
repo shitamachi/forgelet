@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Copy, KeyRound, MoreHorizontal, Trash2 } from 'lucide-react'
+import { Routing, RunnerNavigation, type RunnerView } from './runner-routing'
+import { TagEditor } from './runner-policy'
 import { api } from '../lib/api'
 import { date } from '../lib/model'
 import { queryClient } from '../lib/queries'
@@ -88,6 +90,9 @@ export default function Runners() {
   const [action, setAction] = useState<{ runner: Runner; kind: 'pause' | 'rotate' | 'delete' }>()
   const [approving, setApproving] = useState<RunnerPairing>()
   const [credential, setCredential] = useState<RunnerCredential>()
+  const [view, setView] = useState<RunnerView>('preview')
+  const [selected, setSelected] = useState('')
+  const [tagging, setTagging] = useState<Runner>()
   const [openMenu, setOpenMenu] = useState<string>()
   const [clock, setClock] = useState(() => Date.now())
   const toast = useToast()
@@ -100,13 +105,14 @@ export default function Runners() {
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: runnersKey })
     void queryClient.invalidateQueries({ queryKey: pairingsKey })
+    void queryClient.invalidateQueries({ queryKey: ['runner-routing'] })
   }
 
   return (
     <>
       <PageHeader
         title="Runners"
-        description="每台机器是一个 Runner。开始后在本页批准它的配对码。"
+        description="检查任务能否在指定设备上运行，管理仓库的执行范围和凭据使用权限。"
       />
       {pending.data && pending.data.length > 0 && (
         <section className="panel pairing-panel" aria-label="等待批准">
@@ -145,13 +151,18 @@ export default function Runners() {
           ))}
         </section>
       )}
+      <RunnerNavigation view={view} change={setView} count={devices.data?.length} />
       {devices.isPending ? (
         <Loading />
       ) : devices.isError ? (
         <ErrorPanel error={devices.error} retry={() => void devices.refetch()} />
+      ) : view !== 'devices' && (devices.data.length > 0 || view === 'policies') ? (
+        <Routing view={view} devices={devices.data} selected={selected} select={setSelected} />
       ) : devices.data.length === 0 ? (
         <section className="panel">
-          <Empty title="还没有 Runner">在任意一台机器上开始 Runner，配对码会出现在这里。</Empty>
+          <Empty title="还没有 Runner">
+            在设备上启动 Runner，配对码会显示在此页面。批准配对后即可预览调度。
+          </Empty>
         </section>
       ) : (
         <section className="panel runner-list" aria-label="Runner">
@@ -164,9 +175,20 @@ export default function Runners() {
                 )}
                 {runner.labels && runner.labels.length > 0 && (
                   <p className="runner-chips">
+                    <span>执行环境</span>
                     {runner.labels.map((label) => (
                       <code className="chip" key={label}>
                         {label}
+                      </code>
+                    ))}
+                  </p>
+                )}
+                {!!runner.tags?.length && (
+                  <p className="runner-chips">
+                    <span>管理标签</span>
+                    {runner.tags.map((tag) => (
+                      <code className="chip runner-tag" key={tag}>
+                        {tag}
                       </code>
                     ))}
                   </p>
@@ -199,11 +221,25 @@ export default function Runners() {
               <div className="runner-actions">
                 <button
                   className="button button-small"
+                  onClick={() => {
+                    setSelected(runner.name)
+                    setView('preview')
+                  }}
+                >
+                  预览调度
+                </button>
+                <button
+                  className="button button-small"
                   onClick={() => setAction({ runner, kind: 'pause' })}
                   disabled={runner.status === 'busy' && !runner.paused}
                 >
-                  {runner.paused ? '开始' : '暂停'}
+                  {runner.paused ? '恢复调度' : '暂停调度'}
                 </button>
+                {runner.tag_version && (
+                  <button className="button button-small" onClick={() => setTagging(runner)}>
+                    编辑标签
+                  </button>
+                )}
                 <RunnerMenu
                   open={openMenu === runner.name}
                   onToggle={() => setOpenMenu(openMenu === runner.name ? undefined : runner.name)}
@@ -228,6 +264,14 @@ export default function Runners() {
           ))}
         </section>
       )}
+      {tagging && (
+        <TagEditor
+          devices={devices.data ?? []}
+          runner={tagging}
+          close={() => setTagging(undefined)}
+          refresh={refresh}
+        />
+      )}
       {approving && (
         <Approve
           pairing={approving}
@@ -247,8 +291,8 @@ export default function Runners() {
               : action.kind === 'delete'
                 ? '移除 Runner'
                 : action.runner.paused
-                  ? '开始'
-                  : '暂停'
+                  ? '恢复调度'
+                  : '暂停调度'
           }
           label={
             action.kind === 'rotate'
@@ -256,8 +300,8 @@ export default function Runners() {
               : action.kind === 'delete'
                 ? '移除'
                 : action.runner.paused
-                  ? '开始'
-                  : '暂停'
+                  ? '恢复调度'
+                  : '暂停调度'
           }
           onClose={() => setAction(undefined)}
           onConfirm={async () => {
@@ -268,7 +312,7 @@ export default function Runners() {
               toast('已移除')
             } else {
               await api.pauseRunner(action.runner.name, !action.runner.paused)
-              toast(action.runner.paused ? '已开始' : '已暂停')
+              toast(action.runner.paused ? '已恢复调度' : '已暂停调度')
             }
             refresh()
           }}
@@ -280,10 +324,10 @@ export default function Runners() {
             {action.kind === 'rotate'
               ? '轮换后设备需要重新配对。'
               : action.kind === 'delete'
-                ? '移除后该设备需要重新配对才能接任务，历史运行记录保留。'
+                ? '移除后需重新配对才能在此设备上运行任务。历史运行记录将保留。'
                 : action.runner.paused
-                  ? '设备可以继续领取任务。'
-                  : '当前任务会继续执行，之后不再领取新任务。'}
+                  ? '设备恢复在线后，系统可向它分配符合条件的任务。'
+                  : '系统将停止向这台设备分配新任务。'}
           </p>
         </Confirm>
       )}

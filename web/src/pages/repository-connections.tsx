@@ -1,3 +1,5 @@
+import { AreaTabs, Filter, Pager, Results, SearchBox } from '../components/lists'
+import { slicePage, useList } from '../lib/lists'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -18,7 +20,7 @@ import {
 import { api } from '../lib/api'
 import { authQuery, queries, queryClient } from '../lib/queries'
 import type { Management, GitHubRepository, RepositoryAuthorization } from '../lib/types'
-import { REPOSITORY_BATCH, repositoryList, repositoryState } from '../lib/repository-state'
+import { repositoryList, repositoryState } from '../lib/repository-state'
 import { Dialog, Empty, ErrorPanel, Loading, PageHeader, Status, useToast } from '../components/ui'
 import FirstRun from './github-onboarding'
 
@@ -61,9 +63,12 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
   const [adding, setAdding] = useState(() => pendingRepository() !== null)
   const [search, setSearch] = useState('')
   const [owner, setOwner] = useState('all')
-  const [visibleCount, setVisibleCount] = useState(REPOSITORY_BATCH)
-  const [filter, setFilter] = useState('all')
-  const [listSearch, setListSearch] = useState('')
+  const [pickPage, setPickPage] = useState(1)
+  const [pickSize, setPickSize] = useState(10)
+  const [pickStatus, setPickStatus] = useState<string>()
+  const [visibility, setVisibility] = useState<string>()
+  const { filters, change, clear, page, size } = useList('/connections')
+  const { state: filter = 'all', q: listSearch = '', owner: listOwner } = filters
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<unknown>()
   const [operationError, setOperationError] = useState<unknown>()
@@ -81,9 +86,25 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
   const catalog = sync.data?.snapshot?.catalog || connection.data
   const repos = connected ? userRepos.data || [] : catalog?.repositories || []
   const choice = selected || repos.find((r) => r.id === pendingID) || null
-  const matches = repositoryList(repos, search, owner)
-  const shownRepos = matches.slice(0, visibleCount)
-  const hasMore = shownRepos.length < matches.length
+  const connectedIDs = new Set(doc.repositories.map((r) => r.repository_id))
+  const registered = (r: GitHubRepository) =>
+    connectedIDs.has(r.id) ||
+    doc.repositories.some((saved) => !saved.repository_id && saved.name === r.full_name)
+  const unavailable = (r: GitHubRepository) =>
+    r.archived ||
+    r.disabled ||
+    ('permissions' in r && !(r as import('../lib/types').GitHubUserRepository).permissions.admin)
+  const matches = repositoryList(repos, search, owner).filter(
+    (r) =>
+      (!visibility || r.private === (visibility === 'private')) &&
+      (!pickStatus ||
+        (pickStatus === 'added'
+          ? registered(r)
+          : pickStatus === 'new'
+            ? !registered(r)
+            : unavailable(r))),
+  )
+  const picker = slicePage(matches, pickPage, pickSize)
   const owners = [...new Set(repos.map((r) => r.full_name.split('/')[0]))].sort()
   const rows = doc.repositories.map((repo, index) => ({
     repo,
@@ -93,12 +114,17 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
   const attention = rows.filter((r) => r.access.key === 'attention').length
   const visible = rows.filter(
     ({ repo, access }) =>
-      repo.name.toLowerCase().includes(listSearch.toLowerCase()) &&
+      (!listOwner || repo.name.split('/')[0] === listOwner) &&
+      repo.name.toLowerCase().includes(listSearch.trim().toLowerCase()) &&
       (filter === 'all' ||
         (filter === 'enabled' && repo.enabled) ||
         (filter === 'paused' && !repo.enabled) ||
+        (filter === 'unknown' && access.key === 'unknown') ||
         (filter === 'attention' && access.key === 'attention')),
   )
+  const list = slicePage(visible, page, size)
+  const paging = { scope: '已接入仓库', data: list, change }
+  const accounts = [...new Set(doc.repositories.map((r) => r.name.split('/')[0]))].sort()
   function remember(id: number | null) {
     setPendingID(id)
     try {
@@ -116,7 +142,9 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
     setError(undefined)
     setSearch('')
     setOwner('all')
-    setVisibleCount(REPOSITORY_BATCH)
+    setPickPage(1)
+    setPickStatus(undefined)
+    setVisibility(undefined)
     remember(null)
   }
   function openAdd(repo?: GitHubRepository) {
@@ -125,13 +153,12 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
     setError(undefined)
     setSearch('')
     setOwner('all')
-    setVisibleCount(REPOSITORY_BATCH)
+    setPickPage(1)
+    setPickStatus(undefined)
+    setVisibility(undefined)
   }
   function resetList() {
-    setVisibleCount(REPOSITORY_BATCH)
-  }
-  function loadMore() {
-    setVisibleCount((count) => Math.min(count + REPOSITORY_BATCH, matches.length))
+    setPickPage(1)
   }
   async function refresh() {
     reload()
@@ -161,7 +188,7 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
       setSelected(null)
       setAdding(false)
       setFirstRun(repo)
-      toast('仓库已启用，可以检查 workflow')
+      toast('仓库已启用，可以检查工作流')
     } catch (e) {
       setError(e)
     } finally {
@@ -211,6 +238,7 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
           </>
         }
       />
+      <AreaTabs area="project" />
       <section className="repository-source" aria-label="GitHub 连接">
         <div className="repository-source-icon">
           <GitBranch size={23} />
@@ -270,37 +298,53 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
       )}
       {operationError != null && <ErrorPanel error={operationError} />}
       <section className="repository-workspace" aria-label="已接入仓库">
-        <div className="repository-toolbar">
-          <div className="repository-tabs" role="group" aria-label="筛选接入状态">
-            {[
-              ['all', '全部', rows.length],
-              ['enabled', 'CI 已启用', rows.filter((r) => r.repo.enabled).length],
-              ['paused', '已停用', rows.filter((r) => !r.repo.enabled).length],
-              ['attention', '需要处理', attention],
-            ].map(([key, label, count]) => (
-              <button
-                key={key}
-                aria-pressed={filter === key}
-                onClick={() => setFilter(String(key))}
-              >
-                {label}
-                <span>{count}</span>
-              </button>
-            ))}
-          </div>
-          <label className="repository-search">
-            <Search size={16} />
-            <input
-              aria-label="搜索已接入仓库"
-              placeholder="搜索已接入仓库"
+        <div className="list-panel repository-filters">
+          <div className="list-filters">
+            <SearchBox
+              name="搜索已接入仓库"
+              hint="输入仓库名或所属账号"
               value={listSearch}
-              onChange={(e) => setListSearch(e.target.value)}
+              change={(q) => change({ q })}
             />
-          </label>
-        </div>
-        <div className="repository-list-heading">
-          <h2>已接入仓库</h2>
-          <span>{visible.length} 个仓库</span>
+            <Filter
+              label="所属账号"
+              aria="筛选已接入账号"
+              all="所有账号"
+              value={listOwner}
+              options={accounts}
+              change={(owner) => change({ owner })}
+            />
+            <Filter
+              label="接入状态"
+              aria="筛选接入状态"
+              all="全部状态"
+              options={{
+                enabled: 'CI 已启用',
+                paused: 'CI 已停用',
+                attention: '授权需处理',
+                unknown: '授权待检查',
+              }}
+              value={filter}
+              change={(state) => change({ state })}
+            />
+          </div>
+          <Results {...paging}>
+            <strong>已接入仓库</strong>
+            {!!attention && (
+              <button
+                className="list-warning"
+                aria-pressed={filter === 'attention'}
+                onClick={() => change({ state: filter === 'attention' ? undefined : 'attention' })}
+              >
+                {attention} 个仓库需要处理授权
+              </button>
+            )}
+            {(filter !== 'all' || listSearch || listOwner) && (
+              <button className="text-link" onClick={clear}>
+                清除筛选
+              </button>
+            )}
+          </Results>
         </div>
         {!visible.length ? (
           <Empty title={rows.length ? '没有匹配的仓库' : '从第一个仓库开始'}>
@@ -313,11 +357,9 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
           </Empty>
         ) : (
           <div className="repository-list">
-            {visible.map(({ repo, index, access }) => {
+            {list.items.map(({ repo, index, access }) => {
               const recent = runs.data?.find((r) => r.repository === repo.name)
-              const workflowCount = doc.workflows.filter(
-                (w) => w.repository === repo.name && w.enabled,
-              ).length
+              const workflowCount = doc.workflows.filter((w) => w.repository === repo.name).length
               return (
                 <article className="repository-row" key={repo.name} aria-label={repo.name}>
                   <div className="repository-row-title">
@@ -330,9 +372,9 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
                         <ExternalLink size={12} />
                       </a>
                       <p>
-                        {workflowCount
-                          ? `${workflowCount} 个已配置 workflow`
-                          : '自动发现 Git 中的 workflow'}
+                        <Link to="/workflows" search={{ repo: repo.name }} className="text-link">
+                          {workflowCount ? `${workflowCount} 条工作流规则` : '自动发现工作流'}
+                        </Link>
                         {access.repository?.default_branch
                           ? ` · ${access.repository.default_branch}`
                           : ''}
@@ -394,6 +436,18 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
                           {repo.enabled ? <Pause size={14} /> : <Play size={14} />}
                           {repo.enabled ? '停用 CI' : '启用 CI'}
                         </button>
+                        <Link to="/runs" search={{ repo: repo.name, state: 'all', q: '' }}>
+                          运行记录
+                        </Link>
+                        <Link to="/workflows" search={{ repo: repo.name }}>
+                          管理工作流
+                        </Link>
+                        <Link to="/targets" search={{ repo: repo.name }}>
+                          发布目标
+                        </Link>
+                        <Link to="/repositories" search={{ repo: repo.name }}>
+                          变量与密钥
+                        </Link>
                         <button onClick={() => inspect(repo.name)}>检查接入</button>
                         <button onClick={() => edit(index)}>编辑仓库配置</button>
                         <button className="danger-text" onClick={() => remove(index)}>
@@ -407,6 +461,7 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
             })}
           </div>
         )}
+        <Pager {...paging} />
         <footer className="repository-footer">
           <span>
             {catalog
@@ -421,8 +476,7 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
         <Dialog title="添加 GitHub 仓库" onClose={closeAdd}>
           <div className="dialog-body repository-onboarding-picker" aria-label="GitHub 自动接入">
             <p className="section-note">
-              默认展示全部可发现仓库，滚动列表或点击“加载更多”继续；GitHub 登录用于发现仓库， 执行
-              CI 还需要将仓库授权给 GitHub App。
+              选择仓库后确认 GitHub App 授权。点击“启用仓库”后才会开启 CI。
             </p>
             {connected && userRepos.isPending ? (
               <Loading label="正在读取账号仓库…" />
@@ -444,47 +498,69 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
                       }}
                     />
                   </label>
-                  <select
-                    aria-label="筛选仓库所属账号"
-                    value={owner}
-                    onChange={(e) => {
-                      setOwner(e.target.value)
-                      resetList()
-                    }}
-                  >
-                    <option value="all">所有账号</option>
-                    {owners.map((o) => (
-                      <option key={o}>{o}</option>
-                    ))}
-                  </select>
+                  <div className="picker-options">
+                    <Filter
+                      label="所属账号"
+                      aria="筛选仓库所属账号"
+                      all="所有账号"
+                      options={owners}
+                      value={owner}
+                      change={(v) => {
+                        setOwner(v ?? 'all')
+                        resetList()
+                      }}
+                    />
+                    <Filter
+                      label="接入情况"
+                      aria="筛选 GitHub 仓库接入情况"
+                      all="全部仓库"
+                      options={{ new: '尚未接入', added: '已接入', blocked: '不可用或权限不足' }}
+                      value={pickStatus}
+                      change={(v) => {
+                        setPickStatus(v)
+                        resetList()
+                      }}
+                    />
+                    <Filter
+                      label="可见性"
+                      aria="筛选仓库可见性"
+                      all="全部可见性"
+                      options={{ private: '私有', public: '公开' }}
+                      value={visibility}
+                      change={(v) => {
+                        setVisibility(v)
+                        resetList()
+                      }}
+                    />
+                  </div>
                 </div>
                 {!matches.length ? (
-                  <Empty title={search.trim() ? '没有找到匹配仓库' : '账号下没有可接入的仓库'}>
-                    {search.trim()
-                      ? '检查名称，或在连接设置中确认 GitHub 账号和 App 授权。'
-                      : '在 GitHub App 的安装设置中授权仓库后，重新打开此窗口。'}
+                  <Empty
+                    title={repos.length ? '没有找到匹配仓库' : '账号下没有可接入的仓库'}
+                    action={
+                      repos.length ? (
+                        <button className="button" onClick={() => openAdd()}>
+                          清除筛选
+                        </button>
+                      ) : undefined
+                    }
+                  >
+                    {repos.length
+                      ? '请调整账号、接入情况或可见性。'
+                      : '请检查 GitHub 账号和 App 授权。'}
                   </Empty>
                 ) : (
                   <>
                     <div
                       className="repository-results"
+                      key={[picker.page, picker.size, search, owner, pickStatus, visibility].join(
+                        ':',
+                      )}
                       role="list"
                       aria-label="仓库列表"
                       tabIndex={0}
-                      onScroll={(event) => {
-                        const list = event.currentTarget
-                        if (hasMore && list.scrollHeight - list.scrollTop - list.clientHeight < 160)
-                          loadMore()
-                      }}
                     >
-                      {shownRepos.map((repo) => {
-                        const registered = doc.repositories.find((r) => r.repository_id === repo.id)
-                        const unavailable =
-                          repo.archived ||
-                          repo.disabled ||
-                          ('permissions' in repo &&
-                            !(repo as import('../lib/types').GitHubUserRepository).permissions
-                              .admin)
+                      {picker.items.map((repo) => {
                         return (
                           <div role="listitem" className="repository-result" key={repo.id}>
                             <div>
@@ -497,18 +573,18 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
                             </div>
                             <button
                               className="button button-small"
-                              disabled={!!busy || unavailable}
+                              disabled={!!busy || unavailable(repo)}
                               onClick={() => {
                                 setSelected(repo)
                                 setAuthorization(null)
                                 setError(undefined)
                               }}
                             >
-                              {unavailable
+                              {unavailable(repo)
                                 ? repo.archived || repo.disabled
                                   ? '仓库不可用'
                                   : '需要管理员权限'
-                                : registered
+                                : registered(repo)
                                   ? '查看接入'
                                   : '选择仓库'}
                             </button>
@@ -516,19 +592,14 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
                         )
                       })}
                     </div>
-                    <div className="repository-list-footer">
-                      <span>
-                        {search.trim() ? `${matches.length} 个匹配` : `${matches.length} 个仓库`}
-                        {' · '}已显示 {shownRepos.length}
-                      </span>
-                      {hasMore ? (
-                        <button type="button" className="button button-small" onClick={loadMore}>
-                          加载更多仓库
-                        </button>
-                      ) : (
-                        <span>已全部显示</span>
-                      )}
-                    </div>
+                    <Pager
+                      scope="GitHub 仓库"
+                      data={picker}
+                      change={({ page, size }) => {
+                        setPickPage(page ?? 1)
+                        if (size) setPickSize(size)
+                      }}
+                    />
                   </>
                 )}
               </>
@@ -541,7 +612,6 @@ export default function RepositoryConnections({ doc, reload, edit, remove, inspe
                     setSelected(null)
                     setAuthorization(null)
                     setError(undefined)
-                    resetList()
                     remember(null)
                   }}
                 >

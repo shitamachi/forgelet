@@ -1,3 +1,4 @@
+import { useSearch, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Archive, Check, Database, HardDrive, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
@@ -12,6 +13,17 @@ export default function System() {
   const [operation, setOperation] = useState<'backup' | 'maintenance' | null>(null)
   const [backup, setBackup] = useState('')
   const [cleaned, setCleaned] = useState<Record<string, number> | null>(null)
+  const navigate = useNavigate({ from: '/system' })
+  const { errors } = useSearch({ from: '/system' })
+  const [term, setTerm] = useState('')
+  const filtered = (events.data ?? []).filter(
+    (e) =>
+      (!errors || e.error) &&
+      [e.repository, e.sha, e.name, e.delivery_id, e.error]
+        .join(' ')
+        .toLowerCase()
+        .includes(term.trim().toLowerCase()),
+  )
   const toast = useToast()
   const disk = status.data?.disk
   async function operate() {
@@ -21,7 +33,7 @@ export default function System() {
       toast('数据库备份已创建')
     } else {
       setCleaned(await api.maintenance())
-      toast('保留清理已执行')
+      toast('过期数据清理完成')
       await queryClient.invalidateQueries()
     }
   }
@@ -57,7 +69,7 @@ export default function System() {
             <div className="disk-body">
               <div>
                 <span className="disk-number">{bytes(disk.available_bytes)}</span>
-                <p>当前进程可用空间</p>
+                <p>数据盘可用空间</p>
               </div>
               <dl>
                 <dt>低于此值暂停</dt>
@@ -73,7 +85,7 @@ export default function System() {
               </dl>
             </div>
             <p className="section-note">
-              只暂停新任务；运行中的任务、日志、取消和保留清理继续执行。两个阈值之间保持已有状态，重启后需达到恢复阈值。
+              空间不足时停止分配新任务，正在运行的任务不受影响。处于两个阈值之间时保持当前状态。服务重启后需达到恢复阈值。
             </p>
             {disk.error && (
               <div className="alert alert-warning">
@@ -87,7 +99,7 @@ export default function System() {
         <section className="panel detail-panel">
           <h2>
             <Database size={18} />
-            保留与维护
+            数据保留与备份
           </h2>
           {config.isError ? (
             <ErrorPanel error={config.error} />
@@ -97,7 +109,7 @@ export default function System() {
                 {Object.entries({
                   history: '运行历史',
                   logs: '执行日志',
-                  events: '事件 payload',
+                  events: '事件原始数据',
                   backups: '数据库备份',
                 }).map(([key, label]) => (
                   <div className="definition-row" key={key}>
@@ -118,7 +130,7 @@ export default function System() {
                 </button>
                 <button className="button" onClick={() => setOperation('maintenance')}>
                   <Trash2 size={15} />
-                  执行保留清理
+                  清理过期数据
                 </button>
               </div>
             </>
@@ -127,7 +139,7 @@ export default function System() {
             <div className="operation-result" role="status">
               <strong>备份已保存到数据目录</strong>
               <code>{backup}</code>
-              <p>此快照包含数据库；产物文件、配置与加密密钥需另行备份。</p>
+              <p>此备份只包含数据库。请单独备份产物、配置和加密密钥。</p>
             </div>
           )}
           {cleaned && (
@@ -160,15 +172,51 @@ export default function System() {
           ))}
         </section>
       </div>
-      <section className="panel events-panel">
+      <section className="panel events-panel" id="events">
         <div className="section-header">
           <h2>事件诊断</h2>
-          <span className="muted">最近 {events.data?.length ?? 0} 条</span>
+          <span className="muted">
+            {filtered.length} / {events.data?.length ?? 0} 条
+          </span>
+        </div>
+        <div className="filter-bar">
+          <input
+            type="search"
+            placeholder="搜索仓库、提交、事件或错误信息"
+            aria-label="搜索事件"
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+          />
+          <button
+            className="button button-small"
+            aria-pressed={!!errors}
+            onClick={() =>
+              void navigate({
+                search: { errors: !errors || undefined },
+                replace: true,
+                resetScroll: false,
+              })
+            }
+          >
+            仅看异常 {events.data?.filter((e) => e.error).length ?? 0}
+          </button>
         </div>
         {events.isPending ? (
           <Loading />
         ) : events.isError ? (
           <ErrorPanel error={events.error} retry={() => void events.refetch()} />
+        ) : events.data.length && !filtered.length ? (
+          <Empty title="没有符合条件的事件">
+            <button
+              className="button"
+              onClick={() => {
+                setTerm('')
+                void navigate({ search: {}, replace: true, resetScroll: false })
+              }}
+            >
+              清除筛选
+            </button>
+          </Empty>
         ) : !events.data.length ? (
           <Empty title="还没有接收事件">GitHub push / PR 事件的处理结果会显示在这里。</Empty>
         ) : (
@@ -182,7 +230,7 @@ export default function System() {
                 </tr>
               </thead>
               <tbody>
-                {events.data.map((e) => (
+                {filtered.map((e) => (
                   <tr key={e.delivery_id}>
                     <td>
                       <strong>{e.repository}</strong>
@@ -209,7 +257,7 @@ export default function System() {
       </section>
       {operation && (
         <Confirm
-          title={operation === 'backup' ? '创建数据库备份？' : '执行保留清理？'}
+          title={operation === 'backup' ? '创建数据库备份？' : '清理过期数据？'}
           label={operation === 'backup' ? '创建备份' : '执行清理'}
           onClose={() => setOperation(null)}
           onConfirm={operate}
@@ -217,7 +265,7 @@ export default function System() {
           <p>
             {operation === 'backup'
               ? '在数据目录生成一致的 SQLite 快照。当前运行可继续，快照会额外占用磁盘空间。'
-              : '按当前保留策略删除到期数据，活跃任务会受到保护。未到期的数据会继续保留。'}
+              : '将按上方保留期限删除过期数据。正在运行的任务不受影响。清理后无法在此页面恢复。'}
           </p>
         </Confirm>
       )}

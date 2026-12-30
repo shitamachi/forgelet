@@ -1,19 +1,23 @@
 # 项目总览：代码地图、运行流程与设计
 
-更新：2026-10-25。本文把**当前实现**串成一张可追踪的图：代码在哪里、一次运行怎么走、状态如何持久化、为什么这样取舍。
+初版 2026-10-25，桌面调度更新于 2026-12-30。本文把**当前实现**串成一张可追踪的图：代码在哪里、一次运行怎么走、状态如何持久化、为什么这样取舍。
 设计论证见 [architecture.md](architecture.md)，完成情况与验证记录见 [status.md](status.md)，后续任务见 [plan.md](plan.md)，
 Actions 边界见 [compatibility.md](compatibility.md)，安装与恢复操作见 [deployment.md](deployment.md)。
 
 ## 1. 一句话
 
 forgelet 是给自有 k3s homelab 用的轻量 CI/CD：GitHub 只负责源码、事件与 Checks；
-一个常驻 Go 控制面接收事件、编译 workflow、按需创建执行 Pod、保存日志与历史，并把成功的构建通过 GitOps 交给 Flux。
+一个常驻 Go 控制面接收事件、编译 workflow、按需创建执行 Pod 或向已配对的设备发放租约、保存日志与历史，并把成功的构建通过 GitOps 交给 Flux。
 
 三个不变量决定了整个实现：
 
 1. **控制面只有一个进程、一个数据库、一个数据 PVC。** 没有 CRD、独立 controller、PostgreSQL、队列、Loki 或 MinIO。
-2. **一个 job attempt = 一个原生 Pod + 一个 executor 进程。** steps 共享 workspace；Pod 失败不自动重试。
+2. **一次尝试只分配给一个执行位置。** 集群任务使用独立 Pod，桌面任务由设备轮询领取。两者共享并发额度，已分配的任务不会自动迁移。
 3. **数据库就是队列和状态机。** 进程重启后从 SQLite 继续；所有外部副作用都设计成可重试、可核对，而不是假设 exactly-once。
+
+### 检查任务能否在设备上运行
+
+在 [Runners 页面](deployment.md#web-管理-runner) 的“调度预览”选择设备、环境、触发方式与凭据需求，按可运行、暂不可用或不匹配筛选。“近期任务”对比实际执行位置和当前判断。“仓库策略”设置每个仓库可使用的环境、设备与凭据。“设备管理”查看设备上报的环境及维护设备标签。控制面在 `internal/server/runner_policy.go` 校验授权，在 `runner_routing.go` 解释决定，`internal/storage` 在预约设备或 Pod 时检查同一规则。下文的 Pod 创建与回收步骤仅适用于集群路径。
 
 ## 2. 运行形态
 
@@ -374,7 +378,7 @@ Run 状态由 jobs 聚合，不单独维护。全部 queued → queued；存在�
 | 单元 + race + 真实 SQLite/HTTP | `make test` / `go test -race ./...` | 编译器、表达式、调度事务、存储、HTTP、认证、GitHub adapter、executor |
 | 静态检查 | `make lint`、`make generate` | golangci-lint（含 integration tag）、生成检查 |
 | 前端单测 | `make web-test` | TypeScript、格式、Vitest（运行过滤、依赖图、日志、API 错误） |
-| 浏览器交互 | `make web-e2e` | 确定性 fixture API + Chromium：导航、筛选、日志、取消/重跑、发布、移动布局 |
+| 浏览器交互 | `make web-e2e` | 确定性 fixture API + Chromium：导航、筛选、步骤链接、日志跨页定位、取消/重跑、发布、移动布局 |
 | 真实 k3s | `make test-integration` | Testcontainers 临时 k3s、正式镜像、真实 Pod/身份/重启/取消/保留；BuildKit/registry/Flux/Git |
 | 真实 homelab | 手工记录 | GitHub App、OAuth、push → CI → Checks → BuildKit → GitOps → Flux → 回滚；证据在 `docs/status.md` |
 
@@ -431,6 +435,8 @@ Playwright 浏览器安装阶段因沙箱无法写缓存失败；浏览器测试
 | Checks / Git 数据 / 发现 / OAuth | `internal/provider/github/checks.go`、`gitops.go`、`discovery.go`、`oauth.go` |
 | CD / Flux / 回滚 | `internal/delivery/reconcile.go`、`model.go`、`internal/kube/flux.go` |
 | 登录 / session / 仓库接入 | `internal/server/auth.go`、`onboarding.go`、`github_user.go`、`internal/storage/auth.go` |
+| 运行与发布分页、项目列表 | [查询方法](deployment.md#查询历史与管理项目)、`internal/server/history.go`、`internal/storage/history.go`、`web/src/lib/lists.ts`、`web/src/components/lists.tsx`、`web/src/pages/configuration-lists.tsx` |
+| 运行排障 / 步骤与日志 | [使用方法](deployment.md#查看步骤与日志)、`web/src/components/job-progress.tsx`、`job-logs.tsx`、`web/src/lib/logs.ts` |
 | 页面 / 路由 / 状态 | `web/src/router.tsx`、`web/src/pages/`、`web/src/lib/queries.ts`、`api.ts` |
 | 保留 / 备份 / 磁盘 | `internal/storage/retention.go`、`store.go`（`Backup`/`PrepareRestore`）、`internal/server/disk.go`、`maintenance.go` |
 | 安装 / 部署 | `deploy/install.yaml`、`deploy/cd-rbac.example.yaml`、`Dockerfile`、`docs/deployment.md` |

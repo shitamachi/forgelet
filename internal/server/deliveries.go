@@ -8,6 +8,7 @@ import (
 
 	"github.com/shitamachi/forgelet/internal/delivery"
 	"github.com/shitamachi/forgelet/internal/run"
+	"github.com/shitamachi/forgelet/internal/storage"
 )
 
 func (s *Server) requestDelivery(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +48,19 @@ func (s *Server) requestDelivery(w http.ResponseWriter, r *http.Request) {
 	respond(w, saved, err)
 }
 func (s *Server) listDeliveries(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("page") {
+		f, ok := s.historyFilter(w, r)
+		if !ok {
+			return
+		}
+		if s.cfg.Delivery == nil {
+			writeJSON(w, 200, storage.HistoryPage[delivery.Record]{Page: 1, Size: f.Size, Until: f.Until, Items: []delivery.Record{}, Choices: []string{}})
+			return
+		}
+		page, err := s.store.DeploymentHistory(r.Context(), f)
+		respond(w, page, err)
+		return
+	}
 	if s.cfg.Delivery == nil {
 		writeJSON(w, 200, []delivery.Record{})
 		return

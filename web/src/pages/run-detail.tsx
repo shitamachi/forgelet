@@ -1,5 +1,6 @@
+import { useHistoryPage } from '../lib/lists'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -19,18 +20,16 @@ import {
   bytes,
   date,
   duration,
-  elapsed,
   isActive,
   jobLayers,
   shortSHA,
-  stepState,
   workflowName,
 } from '../lib/model'
 import { Confirm, Empty, ErrorPanel, Loading, PageHeader, Status, useToast } from '../components/ui'
 import JobLogs from '../components/job-logs'
-import JobProgress from '../components/job-progress'
 export default function RunDetail() {
   const { runId } = useParams({ from: '/runs/$runId' })
+  const back = useRouterState({ select: (s) => s.location.state.runList })
   const search = useSearch({ from: '/runs/$runId' })
   const navigate = useNavigate({ from: '/runs/$runId' })
   const record = useQuery(queries.run(runId))
@@ -49,7 +48,7 @@ export default function RunDetail() {
     enabled: config.data?.features.artifacts === true,
     refetchInterval: record.data && isActive(record.data.state) ? 5000 : false,
   })
-  const deliveries = useQuery(queries.deliveries)
+  const deliveries = useHistoryPage('deployments', { size: 100 }, runId)
   const [checkError, setCheckError] = useState<unknown>()
   const [retryingChecks, setRetryingChecks] = useState(false)
   const [confirm, setConfirm] = useState<'cancel' | 'rerun' | null>(null)
@@ -59,7 +58,11 @@ export default function RunDetail() {
   const run = record.data
   const jobs = run.jobs ?? []
   const layers = jobLayers(jobs)
-  const selected = jobs.find((j) => j.id === search.job) || layers[0]?.[0]
+  const selected =
+    jobs.find((j) => j.id === search.job) ??
+    jobs.find((j) => ['failure', 'timed_out', 'interrupted'].includes(j.state)) ??
+    jobs.find((j) => j.state === 'running') ??
+    layers[0]?.[0]
   async function action() {
     if (confirm === 'cancel') {
       await api.cancel(runId)
@@ -74,7 +77,7 @@ export default function RunDetail() {
   }
   return (
     <>
-      <Link to="/runs" search={{ q: '', state: 'all', repo: 'all' }} className="back-link">
+      <Link to="/runs" search={back} className="back-link">
         <ArrowLeft size={15} />
         运行记录
       </Link>
@@ -109,7 +112,7 @@ export default function RunDetail() {
       {jobs.some((j) => j.check_error) && (
         <section className="alert" role="status">
           <div>
-            <strong>GitHub Checks 回写未完成</strong>
+            <strong>GitHub 尚未收到检查结果</strong>
             <p>执行结果已保存。{jobs.find((j) => j.check_error)?.check_error}</p>
           </div>
           <button
@@ -121,7 +124,7 @@ export default function RunDetail() {
               try {
                 await api.retryChecks(runId)
                 await record.refetch()
-                toast('已请求重新回写 Checks')
+                toast('已请求重新同步检查结果')
               } catch (error) {
                 setCheckError(error)
               } finally {
@@ -129,7 +132,7 @@ export default function RunDetail() {
               }
             }}
           >
-            重新回写 Checks
+            重新同步检查结果
           </button>
         </section>
       )}
@@ -154,111 +157,68 @@ export default function RunDetail() {
         </span>
         <time>{date(run.created_at)}</time>
       </div>
-      <section className="panel graph-panel">
-        <div className="section-header">
-          <h2>任务依赖</h2>
-          <span className="muted">
-            {jobs.filter((j) => j.state === 'success').length} / {jobs.length} 成功
-          </span>
-        </div>
-        <div className="job-graph">
-          {layers.map((layer, i) => (
-            <div className="graph-group" key={i}>
-              {i > 0 && <ArrowRight className="graph-arrow" size={18} aria-hidden="true" />}
-              <div className="graph-layer">
-                {layer.map((job) => (
-                  <button
-                    key={job.id}
-                    className={`graph-job ${selected?.id === job.id ? 'graph-job-selected' : ''}`}
-                    aria-pressed={selected?.id === job.id}
-                    onClick={() =>
-                      void navigate({ search: { job: job.id }, replace: true, resetScroll: false })
-                    }
-                  >
-                    <strong>{job.name}</strong>
-                    <Status state={job.state} small />
-                    <span>
-                      {job.profile}
-                      {job.runner_id ? ` · ${job.runner_id}` : ''}
-                      {job.plan.external_build ? ` · 镜像 ${job.plan.external_build.platform}` : ''}
-                      {job.plan.needs?.length ? ` · needs: ${job.plan.needs.join(', ')}` : ''}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-      {selected ? (
-        <div className="job-detail-grid">
-          <aside className="panel step-panel">
-            <div className="section-header">
-              <h2>{selected.name}</h2>
-            </div>
-            <div className="job-spec">
-              <span>
-                执行环境<strong>{selected.profile}</strong>
-              </span>
-              <span>
-                超时<strong>{selected.plan.timeout_seconds / 60} 分钟</strong>
-              </span>
-            </div>
-            <JobProgress job={selected} now={now} />
-            <ol className="steps">
-              {selected.plan.steps.map((step, i) => (
-                <li key={step.id}>
-                  <span className="step-number">{i + 1}</span>
-                  <div>
-                    <strong>
-                      {step.name || step.action?.uses || (step.checkout ? 'Checkout' : step.id)}
-                    </strong>
-                    <Status state={stepState(selected, step.id)} small />
-                    {selected.progress?.steps?.find((s) => s.id === step.id)?.started_at && (
-                      <span className="step-elapsed">
-                        {elapsed(
-                          selected.progress.steps.find((s) => s.id === step.id)?.started_at,
-                          selected.progress.steps.find((s) => s.id === step.id)?.finished_at ??
-                            (!isActive(selected.state) ? selected.updated_at : undefined),
-                          now,
-                        )}
+      {jobs.length > 1 && (
+        <section className="panel graph-panel">
+          <div className="section-header">
+            <h2>任务依赖</h2>
+            <span className="muted">
+              {jobs.filter((j) => j.state === 'success').length} / {jobs.length} 成功
+            </span>
+          </div>
+          <div className="job-graph">
+            {layers.map((layer, i) => (
+              <div className="graph-group" key={i}>
+                {i > 0 && <ArrowRight className="graph-arrow" size={18} aria-hidden="true" />}
+                <div className="graph-layer">
+                  {layer.map((job) => (
+                    <button
+                      key={job.id}
+                      className={`graph-job ${selected?.id === job.id ? 'graph-job-selected' : ''}`}
+                      aria-pressed={selected?.id === job.id}
+                      onClick={() =>
+                        void navigate({
+                          state: { runList: back },
+                          search: { job: job.id, step: undefined },
+                          replace: true,
+                          resetScroll: false,
+                        })
+                      }
+                    >
+                      <strong>{job.name}</strong>
+                      <Status state={job.state} small />
+                      <span>
+                        {job.profile}
+                        {job.runner_id ? ` · ${job.runner_id}` : ''}
+                        {job.plan.external_build
+                          ? ` · 镜像 ${job.plan.external_build.platform}`
+                          : ''}
+                        {job.plan.needs?.length ? ` · 依赖 ${job.plan.needs.join(', ')}` : ''}
                       </span>
-                    )}
-                    {selected.result?.steps?.find((s) => s.id === step.id)?.outcome === 'failure' &&
-                      selected.result?.steps?.find((s) => s.id === step.id)?.state ===
-                        'success' && <p className="field-hint">失败已忽略（continue-on-error）</p>}
-                  </div>
-                </li>
-              ))}
-            </ol>
-            {isActive(selected.state) && (
-              <p className="step-note">
-                {selected.progress
-                  ? '步骤进度实时更新；最终结论以任务结果为准。'
-                  : '当前执行器未提供实时进度，步骤结果在任务结束后确认。'}
-              </p>
-            )}
-            {selected.cancel_reason && (
-              <p className="step-note" role="status">
-                取消原因：{selected.cancel_reason}
-              </p>
-            )}
-            {selected.result?.error && (
-              <div role="alert" className="step-error">
-                {selected.result.error}
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
-            {selected.result?.outputs && Object.keys(selected.result.outputs).length > 0 && (
-              <details className="outputs">
-                <summary>任务输出</summary>
-                <pre>{JSON.stringify(selected.result.outputs, null, 2)}</pre>
-              </details>
-            )}
-          </aside>
-          <JobLogs key={selected.id} job={selected} />
-        </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {selected ? (
+        <JobLogs
+          key={selected.id}
+          job={selected}
+          now={now}
+          step={search.step}
+          select={(step) =>
+            void navigate({
+              state: (prev) => ({ ...prev, runList: back }),
+              search: { job: selected.id, step },
+              replace: true,
+              resetScroll: false,
+            })
+          }
+        />
       ) : (
-        <Empty title="这个运行没有任务" />
+        <Empty title="此次运行没有任务" />
       )}
       <section className="panel artifacts-panel">
         <div className="section-header">
@@ -292,7 +252,7 @@ export default function RunDetail() {
           </p>
         )}
       </section>
-      {deliveries.data
+      {deliveries.data?.items
         ?.filter((d) => d.run_id === run.id)
         .map((d) => (
           <Link
@@ -308,7 +268,7 @@ export default function RunDetail() {
         ))}
       {confirm && (
         <Confirm
-          title={confirm === 'cancel' ? '取消这次运行？' : '重新运行这个 workflow？'}
+          title={confirm === 'cancel' ? '取消这次运行？' : '重新运行此工作流？'}
           label={confirm === 'cancel' ? '确认取消运行' : '确认重新运行'}
           onConfirm={action}
           onClose={() => setConfirm(null)}
@@ -316,7 +276,7 @@ export default function RunDetail() {
           <p>
             {confirm === 'cancel'
               ? '排队的任务将取消，运行中的任务会停止。已经产生的外部副作用不会自动撤销。'
-              : '将使用原 commit 和执行计划创建新的运行，当前历史记录保留。Secrets 使用当前仓库设置。'}
+              : '将按原提交和执行计划创建新运行，使用仓库当前的密钥。原运行记录保留。'}
           </p>
           <code className="confirm-id">{run.id}</code>
         </Confirm>

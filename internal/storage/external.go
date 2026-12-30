@@ -38,6 +38,7 @@ PRAGMA user_version=8;`)
 }
 
 type ExternalReservation struct {
+	Authorize           func(run.Plan) bool // Optional immutable policy snapshot, no I/O.
 	RunnerID, AttemptID string
 	Repositories        map[string]bool // Lowercase authorized repository names.
 	PodFirst            bool
@@ -47,12 +48,16 @@ type ExternalReservation struct {
 }
 
 type RunnerCapacity struct {
+	Authorize  func(run.Plan) bool
 	Platforms  []string
 	Labels     []string
 	Containers []run.RunnerContainer
 }
 
 func (r RunnerCapacity) supports(plan run.Plan) bool {
+	if r.Authorize != nil && !r.Authorize(plan) {
+		return false
+	}
 	if plan.RunnerContainer != nil && !slices.Contains(r.Containers, *plan.RunnerContainer) {
 		return false
 	}
@@ -64,7 +69,7 @@ func (r *ExternalReservation) matches(job run.Job) bool {
 	if r == nil {
 		return !job.Plan.External || job.Plan.FallbackProfile != ""
 	}
-	if !job.Plan.External || !r.Repositories[strings.ToLower(job.Plan.Repository)] ||
+	if r.Authorize != nil && !r.Authorize(job.Plan) || !job.Plan.External || !r.Repositories[strings.ToLower(job.Plan.Repository)] ||
 		job.Plan.FallbackProfile != "" && r.PodFirst {
 		return false
 	}
@@ -89,7 +94,7 @@ OR (state IN ('starting','running') AND json_extract(body,'$.plan.external')=1
 		if job.AttemptID != r.AttemptID {
 			continue
 		}
-		if !job.Plan.External || job.ExternalRunnerID() != r.RunnerID ||
+		if !job.Plan.External || job.ExternalRunnerID() != r.RunnerID || r.Authorize != nil && !r.Authorize(job.Plan) ||
 			!r.Repositories[strings.ToLower(job.Plan.Repository)] || job.CancelRequested ||
 			job.State != run.Starting || !time.Now().Before(job.LeaseUntil) {
 			return run.Job{}, true, fmt.Errorf("launch grant unavailable: %w", ErrConflict)

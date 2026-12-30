@@ -14,7 +14,7 @@ test('embedded console controls real k3s runs, logs, artifacts and cancellation 
   await expect(page.getByRole('heading', { name: '手动运行', exact: true })).toBeVisible()
   await page.getByLabel('Commit SHA').fill('a'.repeat(40))
   await page.getByLabel('GitHub installation ID').fill('0')
-  await page.getByLabel('Workflow YAML', { exact: true }).fill(`name: Browser integration
+  await page.getByLabel('工作流 YAML', { exact: true }).fill(`name: Browser integration
 on: workflow_dispatch
 jobs:
   test:
@@ -39,6 +39,12 @@ jobs:
   await expect
     .poll(async () => ((await (await request.get(`/api/runs/${id}`)).json()) as Run).state)
     .toBe('success')
+  await page.goto('/runs')
+  await page.getByLabel('搜索运行').fill(id)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await page.getByLabel('筛选状态').selectOption('success')
+  await expect(page.locator('tbody .row-title')).toHaveAttribute('href', '/runs/' + id)
+  await page.locator('tbody .row-title').click()
   await expect(page.getByRole('button', { name: '重新运行', exact: true })).toBeVisible()
   await page.getByRole('button', { name: /\/ test 成功/ }).click()
   await expect(page.getByLabel('日志内容')).toContainText('web-console-real-k3s')
@@ -72,7 +78,7 @@ jobs:
   await page.getByLabel('Commit SHA').fill('a'.repeat(40))
   await page.getByLabel('GitHub installation ID').fill('0')
   await page
-    .getByLabel('Workflow YAML', { exact: true })
+    .getByLabel('工作流 YAML', { exact: true })
     .fill(
       'name: Browser cancellation\non: workflow_dispatch\njobs:\n  wait:\n    runs-on: homelab\n    steps:\n      - run: echo browser-cancel-started; seq 1 300; sleep 180\n',
     )
@@ -111,9 +117,9 @@ test('repository settings, delivery records and SQLite backup use real managemen
   await page.getByLabel('删除变量 BROWSER_TEST').click()
   await page.getByRole('button', { name: '确认删除' }).click()
   await expect(page.getByText('BROWSER_TEST', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '新增 secret', exact: true }).click()
+  await page.getByRole('button', { name: '新增密钥', exact: true }).click()
   await page.getByRole('dialog').getByLabel('名称').fill('BROWSER_SECRET')
-  await page.getByLabel('新的 secret 值').fill('test-only-secret')
+  await page.getByLabel('新密钥值').fill('test-only-secret')
   const [savedSecret] = await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -126,11 +132,11 @@ test('repository settings, delivery records and SQLite backup use real managemen
   const secrets = await (await request.get('/api/repositories/test/project/secrets')).text()
   expect(secrets).toContain('BROWSER_SECRET')
   expect(secrets).not.toContain('test-only-secret')
-  await page.getByLabel('删除 secret BROWSER_SECRET').click()
+  await page.getByLabel('删除密钥 BROWSER_SECRET').click()
   await page.getByRole('button', { name: '确认删除' }).click()
   await expect(page.getByText('BROWSER_SECRET', { exact: true })).toHaveCount(0)
   await page.goto('/deployments')
-  await expect(page.getByRole('heading', { name: '发布', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '发布记录', exact: true })).toBeVisible()
   await page.goto('/system')
   await page.getByRole('button', { name: '创建数据库备份', exact: true }).click()
   await page.getByRole('button', { name: '创建备份', exact: true }).click()
@@ -157,12 +163,12 @@ test('configuration pages persist repository, managed workflow and delivery targ
   await expect(page.getByRole('status').filter({ hasText: '接入检查通过' })).toBeVisible()
   await page.getByRole('button', { name: '关闭对话框' }).click()
   await page.goto('/workflows')
-  await page.getByRole('button', { name: '新增Workflows' }).click()
+  await page.getByRole('button', { name: '新增工作流' }).click()
   await page.getByRole('dialog').getByLabel('仓库', { exact: true }).selectOption('test/console')
-  await page.getByLabel('Workflow 路径', { exact: true }).fill('.github/workflows/console.yml')
-  await page.getByLabel('Workflow 来源').selectOption('managed')
+  await page.getByLabel('工作流路径', { exact: true }).fill('.github/workflows/console.yml')
+  await page.getByRole('dialog').getByLabel('工作流来源', { exact: true }).selectOption('managed')
   await page
-    .getByLabel('Workflow YAML', { exact: true })
+    .getByLabel('工作流 YAML', { exact: true })
     .fill(
       'name: Configured workflow\non: push\njobs:\n  verify:\n    runs-on: homelab\n    steps:\n      - run: echo configured-workflow-real-pod\n',
     )
@@ -186,16 +192,16 @@ test('configuration pages persist repository, managed workflow and delivery targ
   const fields = {
     目标名称: 'browser-target',
     来源仓库: 'test/console',
-    '来源 ref': 'refs/heads/main',
+    '来源分支（完整 ref）': 'refs/heads/main',
     'GitOps 仓库': 'test/gitops',
-    'Installation ID': '7',
+    'GitOps 仓库的 App 安装 ID': '7',
     'GitOps 分支': 'main',
     'Kustomize 文件': 'apps/kustomization.yaml',
     镜像地址: 'registry.test/app',
-    'Kustomize image name': 'app',
-    'Flux namespace': 'forgelet',
+    '镜像映射名称 / 原镜像仓库': 'app',
+    'Flux 命名空间': 'forgelet',
     'Kustomization 名称': 'phase3',
-    '应用 namespace': 'forgelet',
+    应用命名空间: 'forgelet',
     'Deployment 名称': 'phase3-app',
     容器名称: 'app',
   }
@@ -226,10 +232,10 @@ test('GitHub discovery and first-run wizard use real Go, SQLite and a k3s execut
   const row = page.getByRole('listitem').filter({ hasText: 'test/onboarding' })
   await row.getByRole('button', { name: '选择仓库', exact: true }).click()
   await page.getByRole('button', { name: '启用仓库', exact: true }).click()
-  await page.getByRole('button', { name: '检查默认分支 workflow', exact: true }).click()
+  await page.getByRole('button', { name: '检查默认分支工作流', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('b'.repeat(40))
   await expect(page.getByRole('dialog')).toContainText('检查通过')
-  await page.getByRole('button', { name: '运行此 workflow', exact: true }).click()
+  await page.getByRole('button', { name: '运行此工作流', exact: true }).click()
   await expect(page).toHaveURL(/\/runs\/[a-f0-9]+$/)
   const id = new URL(page.url()).pathname.split('/').at(-1)!
   await expect

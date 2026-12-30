@@ -55,7 +55,7 @@ open 'bin/Forgelet Runner.app'
 
 一台机器就是一个 Runner，不再需要在配置文件中登记。打开应用只填控制面地址，点「开始」后应用显示一个配对码；在 Web 的 **Runners → 等待批准** 里核对主机名并点「批准」，设备随即取得凭据并开始领取任务。凭据由执行器保存在本机缓存目录，无需手写配置；管理员移除或轮换凭据后，设备会重新显示配对码。
 
-在 Forgelet 中启用仓库及对应工作流。工作流使用 `runs-on: macos-arm64` 进入共享队列，任何在线设备都可接单。受信分支 push 和管理端手动触发支持 shell、原生 checkout 和 artifact。内网入口将 `/runner/v1/` 转发到 Forgelet，并使用设备信任的 HTTPS 证书。外部 Runner 的 loopback HTTP 仅用于本机开发。
+在 Forgelet 中启用仓库及对应工作流。工作流使用 `runs-on: macos-arm64` 进入共享队列，符合环境与仓库策略的空闲设备可执行。受信分支 push 和管理端手动触发支持 shell、原生 checkout 和 artifact。内网入口将 `/runner/v1/` 转发到 Forgelet，并使用设备信任的 HTTPS 证书。外部 Runner 的 loopback HTTP 仅用于本机开发。
 
 在专用 macOS 账号下打开应用，点「开始」。同一窗口内可反复开始和暂停，`⌘R` 执行当前操作。点「暂停」、关闭窗口或退出会取消本机当前任务。App 每次重新打开默认暂停。
 
@@ -156,7 +156,7 @@ profiles:
 
 `pod_schedule_timeout` 默认 5 分钟。从未绑定 Pod 的创建时间开始计时，重启沿用原时间。超时记录调度器原因并释放并发额度。已绑定且仍在拉镜像的 Pod 沿用执行期限。
 
-用 `steam-lake-ingest` 做同一 SHA、同一计划的试点。管理端手动提交以下 workflow，使用 `refs/heads/main` 和同一个完整提交 SHA。提交每次测试前，只恢复目标 Runner 的接单并等待它上线、完成镜像探测。两台都暂停后再提交第三次，从运行详情确认是 Pod，且执行节点为 amd64。分别保存三个 run 的执行落点、SHA、计划的镜像 digest 和完整测试结果。
+用 `steam-lake-ingest` 做同一 SHA、同一计划的试点。管理端手动提交以下 workflow，使用 `refs/heads/main` 和同一个完整提交 SHA。提交每次测试前，只恢复目标 Runner 的调度并等待它上线、完成镜像探测。两台都暂停后再提交第三次，从运行详情确认是 Pod，且执行节点为 amd64。分别保存三个 run 的执行落点、SHA、计划的镜像 digest 和完整测试结果。
 
 ```yaml
 name: Lake Linux runner parity
@@ -182,29 +182,61 @@ Windows 发布试点沿用 `steam-admin-web` 的现有发布 workflow 路径和 
 
 ### 设备上的仓库 secrets
 
-设备是个人机器，默认拿不到仓库 secrets：使用 `secrets` 的 external job 在准入阶段就被拒绝。管理员把仓库列入 `runner_secrets` 后，这些仓库的设备任务才和 Pod 一样领取 secrets。
+仓库的执行范围和密钥权限可以在 **Runners → 仓库策略 → 配置策略** 编辑，无需修改 ConfigMap 或重启。部署配置中的 `runner_secrets` 继续提供默认值。
 
 ```yaml
 runner_secrets:
   - owner/project
 ```
 
-- 只影响执行位置。同一份计划在设备上按 attempt 租约、在 claim 之后通过原有凭据端点取值，加密存储、运行时读取和日志脱敏都没有分叉。
-- 未列入的仓库不会被静默改派到 Pod，而是返回诊断；把仓库加进列表或继续使用集群 profile。
-- 列表只校验 `owner/repo` 格式，不要求仓库已存在，因此可以先登记配置再在 Web 启用仓库。
-- 只给可信仓库和设备开这个开关。设备上执行的任务能读到该账号可访问的文件，也没有出网限制。
+仅给可信的个人设备开放。桌面进程可能读取该账号可访问的文件并访问网络，日志脱敏不能防止恶意代码主动外传。修改权限不能收回已发放的凭据。
 
 ### Web 管理 Runner
 
-管理员在左侧 **Runners** 查看配置文件与 Web 登记的设备、最近连接和当前任务。最近 30 秒内有成功轮询或续租时，空闲设备显示「在线」。执行中的状态来自当前任务租约。控制面重启后，最近连接时间会在设备下一次连接时更新。
+在 `/runners` 核对主机名与配对码，批准后到“设备管理”检查后端和最近上报的执行环境。设备名可能沿用旧名称。例如，名称含 `wslc` 的 Windows 设备可能实际使用 WSL2。空闲设备最近 30 秒内联系过控制面即可显示在线，调度还要求有效的空闲轮询及相应的执行能力。
 
-点「登记 Runner」并输入设备名称。设备凭据只在登记或轮换时显示。把控制面地址和凭据填入 Mac 应用后点「开启」。Web 登记、暂停状态和轮换后的凭据摘要保存在 SQLite。使用旧备份恢复后，轮换 Web 管理的设备凭据，确保恢复出来的旧凭据失效。
+**检查任务为什么能运行或被排除**
 
-「暂停接单」保留设备已领取的任务与租约，其他在线设备仍可接单。需要中断当前发布时，从 Runner 的「查看当前任务」进入运行记录并取消相应 run。轮换凭据需等当前任务结束，轮换后在 Mac 应用中替换旧凭据。
+1. 打开“调度预览”，选设备、工作流的 `runs-on`、触发方式和任务需要的权限。按仓库搜索或点击“可运行”“暂不可用”“不匹配”筛选。检查具体原因及所选环境能否转到集群。预览不会运行工作流，也不保证设备最终获分配或步骤能通过。
+2. 打开“近期任务”，对比实际执行位置和当前设备的判断。最近 100 次运行按相同条件去重，最多展示 100 条。点击刷新重新检查，点击任务名查看原运行。当前状态无法还原当时的设备负载。
+3. 需要修改时，在“仓库策略”或预览结果里选择“配置策略”。修改作用于该仓库所有匹配设备，包括未来符合条件的设备。侧栏按最近上报的环境和标签估算范围，含离线设备。
+
+| 界面选择 | 对 Runner 的影响 | API 模式 |
+|---|---|---|
+| 使用系统默认 | 删除覆盖。列入 `runner_secrets` 的仓库可用所有兼容环境和任务引用的凭据。其余仓库只允许无需密钥或包写权限的原生任务，完整 act 任务使用集群 | `inherit` |
+| 仅在集群执行 | 支持集群的任务使用 Pod，必须由专用 Runner 执行的任务被拒绝 | `pod` |
+| 自定义 Runner 策略，关闭密钥与包发布 | 可在选择的环境运行普通构建和测试，含完整 act。仍可能提供只读源码、已授权的依赖仓库和工具镜像拉取凭据 | `limited` |
+| 自定义 Runner 策略，开启密钥与包发布 | 匹配设备可以使用工作流引用的密钥和已授权的包写入凭据。不会自动创建凭据或替代 GitHub App、Packages 和构建授权 | `trusted` |
+
+选择“指定环境”时，工作流须命中其中一项。选择“按标签筛选”时，设备须具备全部指定标签。两项各最多 16 个值，开启筛选后至少选择一个。要取消限制，请明确选择“所有兼容环境”或“所有兼容设备”。点“核对变更”对比变更前后，再点“确认保存”。授予密钥权限或恢复允许密钥的系统默认均须确认信任范围。保存后会影响任务分配、续租和凭据请求，不能撤回已发出的凭据。遇到版本冲突，请重新打开并比对最新配置。
+
+**为普通 Ubuntu 测试限定 Windows 设备**
+
+在“设备管理 → 编辑标签”给已核实硬件的设备添加 `windows-lab` 和 `avx2`，先检查哪些仓库会新增或失去标签匹配。标签长 1–64 个字符，以小写字母或数字开头，可含小写字母、数字、点和连字符。重新配对同名设备会清空标签。然后在该仓库的“自定义 Runner 策略”中指定 `ubuntu-latest`，按这两个标签筛选，保持密钥与包发布关闭。别忘了检查该仓库是否还需要其他执行环境。
+
+设备标签不能验证 CPU 或替代 `runs-on`，也不限制集群节点。没有可用设备时，支持回退的任务仍可转到 Pod。需要 AVX2 的 Pod 须另行安排兼容节点和容量。PR 与 Git 标签推送不使用设备。显式原生任务无可用设备时可等待或由管理员取消。
+
+“暂停调度”会阻止分配新任务。取消任务请在运行详情操作。轮换凭据前等待任务结束，恢复旧备份后重新核对策略、标签和设备凭据。回退到不支持策略的版本前，应先确保旧 YAML 与设备状态不会意外扩大授权。
+
+管理 API 与页面使用相同的管理员认证。先读取 `GET /api/runners` 的 `tag_version` 和 `GET /api/runner-routing?runner=DEVICE&profile=ubuntu-latest&event=push&secrets=false&recent=1` 的管理版本。返回的 `environments` 列出环境名称、是否使用 act 和是否支持回退到集群。事件参数还支持 `workflow_dispatch`、`pull_request` 和 `tag`。写入示例如下，使用实际读取的版本替换示例值。
+
+```http
+PUT /api/runners/DEVICE/tags
+Content-Type: application/json
+
+{"version":"TAG_VERSION","tags":["windows-lab","avx2"]}
+
+PUT /api/runner-policy
+Content-Type: application/json
+
+{"version":38,"repository":"owner/project","policy":{"mode":"limited","profiles":["ubuntu-latest"],"tags":["windows-lab","avx2"]}}
+```
+
+`mode` 可取 `inherit`、`pod`、`limited`、`trusted`。选择 `trusted` 或恢复到允许密钥的默认值时，请求顶层需要 `confirm_trust: true`。版本冲突返回 409，刷新核对后再提交。保存会影响后续领取、续租和凭据读取。已创建的纯 Pod 计划不会转到桌面。不要在普通 `PUT /api/management` 中改写 Runner 授权。
 
 ### steam-admin-web 日常发布与回滚
 
-主分支 push 使用 `.github/workflows/image-mac.yml`。现有 `runs-on: macos-admin-web` 通过升级兼容继续路由到共享 macOS 队列。本机先确保 OrbStack 可用，再从 Finder 的「应用程序」打开 Forgelet Runner，点「开启」。本机连接配置引用原设备凭据、`forgelet-admin-web-mac` builder，以及有权推送 `zot.k.mygo.rocks/forgelet/apps/steam-admin-web` 的专用 Docker 配置。若控制台暂停了该设备，从 Web 恢复接单。轮换凭据后，将新凭据写入原私有文件并保持 `0600`，然后在 App 重新开启。
+主分支 push 使用 `.github/workflows/image-mac.yml`。现有 `runs-on: macos-admin-web` 通过升级兼容继续路由到共享 macOS 队列。本机先确保 OrbStack 可用，再从 Finder 的「应用程序」打开 Forgelet Runner，点「开启」。本机连接配置引用原设备凭据、`forgelet-admin-web-mac` builder，以及有权推送 `zot.k.mygo.rocks/forgelet/apps/steam-admin-web` 的专用 Docker 配置。若控制台暂停了该设备，从“设备管理”恢复调度。轮换凭据后，将新凭据写入原私有文件并保持 `0600`，然后在 App 重新开启。
 
 合并或推送到 `main` 后，在 Forgelet 的运行记录中查看「Mac daily release」。Mac 在镜像构建阶段执行类型检查、单测、前端构建和生成文件一致性检查。Forgelet 核验 Zot digest 后创建 GitOps 提交。发布页显示「已部署」后，核对 Flux revision 和 `https://steam-admin.k.mygo.rocks/`。Mac 离线时，已触发的任务留在队列。PR 检查沿用 `ci.yml`，版本标签和手动构建沿用 `image.yml`。
 
@@ -267,9 +299,9 @@ Docker：执行器会给每个 job 单独的 `HOME`，发行版的 Docker contex
 
 ### Runners 页面与空闲设备分配
 
-Runners 页按设备展示：空闲/运行中/离线/已暂停、最近在线、队列标签、设备自述（系统、执行后端与引擎版本、核数、内存）以及正在运行的任务标题、仓库和已运行时长。执行中的时长在页面本地每秒递增，列表每 5 秒刷新；离线设备保留最近一次的系统与内存信息，不显示瞬时负载。每行右侧是「暂停/开始」与三点菜单（轮换凭据、移除）。
+Runners 的“设备管理”按设备展示：空闲/运行中/离线/已暂停、最近在线、队列标签、设备自述（系统、执行后端与引擎版本、核数、内存）以及正在运行的任务标题、仓库和已运行时长。执行中的时长在页面本地每秒递增，列表每 5 秒刷新；离线设备保留最近一次的系统与内存信息，不显示瞬时负载。每行可预览调度、暂停或恢复调度、编辑标签，也可从三点菜单轮换凭据或移除设备。
 
-设备在轮询时每 30 秒附带一次自述；采样只读少量系统计数，不启动子进程，也不会限制任务执行。多台空闲设备时，控制面优先让余量更多的设备（按负载/核数与内存压力计算，内存仅在已用超过 25% 后计入）接单：其余设备在那一轮直接返回，等对端忙碌或离线后再接手，最坏多等一个轮询周期。可用「暂停」把工作固定到其他设备。
+设备在轮询时每 30 秒附带一次自述；采样只读少量系统计数，不启动子进程，也不会限制任务执行。多台空闲设备时，控制面优先让余量更多的设备（按负载/核数与内存压力计算，内存仅在已用超过 25% 后计入）执行任务。其余设备在那一轮直接返回，等对端忙碌或离线后再接手，最坏多等一个轮询周期。可用「暂停调度」停止向某台设备分配任务。
 
 设备可以「移除」：凭据立即失效，历史运行记录保留；持有有效租约的设备要先等任务结束。配对码在 **等待批准** 面板中显示，10 分钟内有效，批准时可直接采用主机名或另取名。
 
@@ -371,7 +403,7 @@ kubectl -n forgelet create secret generic forgelet-auth \
 | `profiles.homelab.control_plane_timeout` | 临时控制面中断容忍窗口，例如 `5m`；默认 5 分钟，最大 1 小时 |
 | `profiles.homelab.image` | 已导入或可以拉取的执行镜像；workflow 使用 `runs-on: homelab` |
 | `max_parallel` | 默认 4，按集群余量调整；starting/running 都占额度 |
-| `runner_secrets` | 允许在桌面设备上使用仓库 secrets 的 `owner/repo` 列表；默认空，只允许集群 Pod |
+| `runner_secrets` | 设备使用仓库密钥和完整 act 的默认授权列表，默认空。后台仓库策略可覆盖 |
 | `public_url` | 用户打开 Checks 详情时访问的地址；token/open 可省略，此时 Checks 不带详情链接；session 必填 |
 | `internal_url` / TLS / CA | 与上节 Service 和证书一致 |
 | `github_app_id` / `github_app_key_file` | 手动模式都设为 `''`；接 GitHub 时同时填写 |
@@ -422,9 +454,10 @@ kubectl -n forgelet logs deployment/forgelet
 
 session 模式登录后可打开 `/connections`、`/workflows`、`/targets`；已有 open 模式仍可直接打开。这些操作即时生效，无需修改 ConfigMap 或重启。
 
-1. **仓库接入**：填入 `owner/repository` 与已有 GitHub App installation ID，启用并保存。点击“检查接入”并填写完整 commit SHA，验证该 App 可以读取 `.github/workflows`。App 安装、权限与 webhook 仍按上一节在 GitHub 授权；纯手动 shell 可用 installation 0。
-2. **Workflows**：登记仓库与 `.github/workflows/*.yml/.yaml` 路径。Git 文件模式按事件 SHA 读取；切换“控制面保存 YAML”可编辑并保存独立源码，也可填写 SHA 读取 Git 源码为编辑副本。保存不修改远端 Git。启停决定未来事件是否执行；页面“运行”填写固定 SHA、ref、事件和 inputs，通过现有管理运行链执行。
-3. **发布目标**：填写来源仓库/ref、GitOps 仓库/installation/分支/文件、direct 或 PR、镜像映射、Flux 与应用资源字段。必须已配置 GitHub App；Flux controller 和必要 RBAC 仍需安装。默认由 workflow 的 forgelet/deploy 请求使用对应目标。可勾选“原始 workflow 成功后自动发布”，填写 workflow 路径、镜像任务 ID 和原生执行 profile；仅对匹配来源仓库/ref/path 的后续 push 生效，保存操作本身不发布。
+1. **仓库接入**。已有 GitHub 连接时，在「添加仓库」中搜索并启用仓库，按提示完成 App 授权。使用「手动登记（高级）」时填写 `owner/repository` 和 installation ID。纯手动 shell 可用 0。仓库行的管理菜单可检查接入、查看该仓库的运行记录或管理变量与密钥。
+2. **工作流**。登记仓库与 `.github/workflows/*.yml` 或 `.yaml` 路径。默认按事件 SHA 读取 Git 文件。选择「在 Forgelet 中保存 YAML」可独立编辑，也可先用固定 SHA 导入文件。保存不会修改 Git。删除仓库最后一条工作流规则后，会恢复从 Git 自动发现。要阻止执行请停用规则。点击「运行」填写固定 SHA、ref、事件和参数。
+3. **发布目标**。依次填写构建来源、GitOps 交付、镜像映射、集群与应用。来源分支使用完整引用（例如 `refs/heads/main`），GitOps 分支使用短名称（例如 `main`）。必须已配置 GitHub App、Flux controller 和必要 RBAC。默认由工作流中的 forgelet/deploy 请求使用目标。勾选「工作流成功后自动发布」时填写工作流路径、镜像任务 ID 和原生执行环境。只匹配指定仓库、分支和路径的后续 push，保存操作本身不发布。
+4. **变量与密钥**。在 `/repositories` 先核对仓库，再按名称搜索。复制按钮生成 `${{ vars.NAME }}` 或 `${{ secrets.NAME }}` 工作流表达式。后台只返回密钥名称，替换值后无法回看。
 
 自动发布目标的 `on_success` 配置例如：
 
@@ -502,6 +535,31 @@ forgelet_api -X POST "https://localhost:8443/api/runs/$FORGELET_RUN_ID/rerun"
 `GET /api/jobs/<id>/logs/download` 下载全部日志，日志过期返回 410。`GET /api/events` 查看 webhook/编译诊断。
 以上 curl 示例用于 open 模式；旧 token 模式另加 `Authorization: Bearer <token>`。
 私有仓库的手动请求需再填写 `installation_id`；不提供时不会回写 Checks。
+
+## 查询历史与管理项目
+
+- **运行记录**。输入运行 ID、工作流名称、路径、仓库、分支或提交，结合仓库、状态与创建时间筛选。点击「异常」会同时查找失败、超时和中断。工作台的统计覆盖最近 100 次运行，运行记录页覆盖所有仍保留的运行。
+- **发布管理**。在「发布记录」按目标、状态和时间查询。选「需要处理」可集中查看冲突与健康异常，选「等待合并」可找到待合并的 GitOps 请求。点击运行编号回看来源，点击详情查看部署进度。在「发布目标」按构建仓库、触发方式和交付方式筛选，核对镜像与集群应用，展开查看 GitOps 分支、文件和 Flux 同步对象。目标上的「发布记录」直接带入该目标。
+- **仓库与工作流**。在「仓库接入」按账号、CI 状态或授权状态查找项目。「添加仓库」弹窗支持按账号、接入情况、公开或私有筛选。只滚动候选列表，底部可以翻页或跳页。选择仓库后返回列表会保留筛选和页码。点击仓库行的工作流链接会带入当前项目。自动发现的仓库只显示一行，点击「检查与运行」检查默认分支。添加第一条规则后，只有显式登记且启用的文件会参与触发。
+- **翻页**。结果区上方可快速翻页，底部可以输入页码按回车，或选择每页 10、20、50、100 条。列表默认 20 条，添加仓库默认 10 条。修改筛选后回到第一页。主列表的条件和页码保存在 URL 内，刷新或从详情返回时可以继续浏览。
+
+### 分页查询 API
+
+```sh
+forgelet_api 'https://localhost:8443/api/runs?page=1&size=20&state=issues&days=7'
+forgelet_api 'https://localhost:8443/api/deployments?page=1&size=20&target=homelab'
+```
+
+`page` 从 1 开始，`size` 默认 20，最大 100。响应包含 `items`、`total`、`page`、`size`、`until` 和 `choices`（保留记录中的仓库或目标，包含已移除的项目）。超过末页时返回最后一页。继续翻页应将首次响应中的 `until` 按 URL 参数编码后带回，它固定记录创建时间的上界，不冻结运行状态。清理历史后总数仍可变化。
+
+通用参数包括 `q`（关键词）、`state`（具体状态或 `active`、`issues`）、`repo`（来源仓库全名）、`days`（最近 1 到 3650 天）。运行可用 `workflow` 指定完整相对路径。发布可用 `target` 或 `run_id` 精确筛选。不带 `page` 时沿用旧的列表响应和最近 100 条上限，筛选需要带上 `page`。保留期外已清理的记录无法检索。
+
+## 查看步骤与日志
+
+1. 在「工作台」点击「失败、超时或中断」，进入「运行记录」后点「查看异常任务」。多任务运行会优先展示指定任务，其次是异常任务、运行中任务。若工作流根本没有启动，先通过「查看事件」进入「系统」的事件诊断。
+2. 左侧「执行步骤」列出状态和耗时。选择步骤只看对应日志，选择「全部日志」恢复完整范围。复制地址栏中的 `/runs/<id>?job=<job-id>&step=<step-id>` 可以分享该步骤。点击步骤提示会切换到关联步骤，有唯一匹配的日志时直接定位到该行。
+3. 右侧按执行顺序分组。用「错误与警告」和关键词缩小范围，点筛选后的行号返回前后文。行号沿用完整日志编号。文本识别可能有遗漏，请同时查看步骤状态和任务结论。
+4. 「精简显示」隐藏空行并简化执行器标记。关闭它可检查空行和原始标记。复制本页会包含该页已折叠的行。「下载完整日志」不受步骤、搜索和分页影响。实时查看时向上滚动暂停跟随，点击「跟随输出」回到最新位置。
 
 ## 仓库 secrets、vars 与 manual inputs
 
@@ -777,7 +835,7 @@ forgelet_api "https://localhost:8443/api/deployments/$FORGELET_DEPLOYMENT_ID"
 forgelet_api -X POST "https://localhost:8443/api/deployments/$FORGELET_DEPLOYMENT_ID/rollback"
 ```
 
-列表返回最近 100 条，API 包含实际 commit、merge revision、Flux observed_revision、digest 和错误。
+不带 `page` 的旧请求只列出最近 100 条，更多记录见[分页查询 API](#分页查询-api)。API 包含实际 commit、merge revision、Flux observed_revision、digest 和错误。
 回滚按 target 的 direct/pr 模式生成新 commit/PR，仅还原 image digest，保护其他配置；当前 image 已变化时拒绝覆盖。
 同一个回滚请求重试返回原记录，不重复创建回滚；没有自动多次回滚或自动合并 PR。
 queued 投递保护源 run；终态投递按 history 保留期清理，每 target 最新 delivered/deployed 持续观测并保留。
@@ -787,11 +845,10 @@ queued 投递保护源 run；终态投递按 history 保留期清理，每 targe
 
 升级 server 后打开 `/connections`：
 
-1. 在 GitHub App 卡片选择现有账号的“选择授权仓库”，或“安装到其他账号”。在 GitHub 保持 Selected repositories，只添加所需可信仓库。
-2. 回到 forgelet，点击“我已授权，刷新仓库”。这一步不会开启任何仓库的 CI。列表显示 App 实际可访问的仓库及个人/组织安装状态。
-3. 搜索仓库并点击“启用仓库”。服务端绑定 repository ID / installation 并保存 SQLite，页面无需手填 installation ID。已有手动配置仍保留高级入口；旧配置需要通过该按钮确认绑定才进入新向导。
-4. 点击“检查默认分支 workflow”。选择 push 或 workflow_dispatch，后者可填写 Inputs JSON。查看固定 SHA、源码与逐文件错误；未知 runs-on 要改成系统已配置的 profile，未知 Actions 能力按 compatibility 文档调整。
-5. 对通过检查的文件点击“运行此 workflow”，进入运行详情查看 needs、日志与产物，GitHub Checks 由原链路回写。没有 workflow 时在 GitHub 添加 `.github/workflows/*.yml`，或使用 Workflows 页保存控制面 YAML，再检查。控制面不会自动改写远端文件，也不申请新的 Workflows 写权限。
+1. 在「连接设置」中选择现有账号的授权设置，或选择「安装到其他账号」。在 GitHub 保持 Selected repositories，只添加所需的可信仓库。
+2. 回到 Forgelet，点击「重新加载」。在「添加仓库」中搜索并选择仓库，点击「启用仓库」。等待授权时按提示操作，再点击「检查授权并启用」。服务端保存 repository ID 和 installation ID。
+3. 在已启用仓库上选择「检查与运行」，选择 push 或 workflow_dispatch。后者可填写 Inputs JSON。点击「检查默认分支工作流」，核对固定 SHA、源码和逐文件诊断。未知 runs-on 要改成已配置的执行环境，未知 Actions 能力按兼容性文档调整。
+4. 对通过检查的文件点击「运行此工作流」，进入运行详情查看依赖、日志与产物。没有工作流时可在 GitHub 添加 `.github/workflows/*.yml` 或在「工作流」页保存托管 YAML 后再检查。控制面不会自动改写远端文件，也不申请新的 Workflows 写权限。
 
 基础 App 私钥、webhook secret 和 profile 仍由安装配置/Secret 管理。App 需要 Contents 至少读、Checks 写；已有 GitOps 使用 Contents/PR 写不变。GitHub 的 sudo/Mobile 验证需账号 owner 自行完成，与 forgelet auth 无关。
 
@@ -843,7 +900,7 @@ volumeMounts:
 `/auth` 为管理员在 Deployment 添加的只读 Secret 卷；安装清单保留空值，未配置 OAuth 时本地管理员登录仍可用。`github_web_url` / 原 `github_api_url` 可为受控 Enterprise/测试端点配置，默认 GitHub.com；不跟随外站重定向。
 
 3. 用 admin 登录 → 账号 → 连接 GitHub，确认 `read:user repo` 授权。`repo` 包含私有仓库以及代码、状态、仓库 webhook 等写权限；页面明确显示该范围，不申请组织全局管理权限。
-4. 登录授权后回到 Connections；主视图为已接入仓库。点“添加仓库”，输入名称并选择仓库，再点“启用仓库”。若 App 已获该仓库授权，复核后立即启用；若显示“等待 GitHub 授权”，按弹窗链接在 GitHub 为 App 选择该仓库，返回点“检查授权并启用”。刷新页面会保留待接入选择，未完成授权不会登记可信仓库或启动任务。安装缺失、暂停和权限不足有对应指引。
+4. 登录授权后回到「仓库接入」；主视图为已接入仓库。点“添加仓库”，输入名称并选择仓库，再点“启用仓库”。若 App 已获该仓库授权，复核后立即启用；若显示“等待 GitHub 授权”，按弹窗链接在 GitHub 为 App 选择该仓库，返回点“检查授权并启用”。刷新页面会保留待接入选择，未完成授权不会登记可信仓库或启动任务。安装缺失、暂停和权限不足有对应指引。
 
 独立 OAuth App 的 `repo` 授权用于仓库发现，不能调用安装仓库管理接口代替 GitHub App 授权。旧版曾错误尝试此调用并导致 HTTP 403；本批修复后不再发出该请求。App 的集中 webhook、短期执行凭据和 Checks 继续使用原链路，不创建重复 webhook，不向执行 Pod 下发用户 OAuth token。
 
@@ -1042,7 +1099,7 @@ package_tokens:
   shitamachi/steam-login: GHCR_TOKEN
 ```
 
-再通过仓库 Secrets 页面保存 `GHCR_TOKEN`，不要填写源仓库只读 installation token。
+再通过「变量与密钥」页面保存 `GHCR_TOKEN`，不要填写源仓库只读 installation token。
 若使用 GitHub 经典 PAT，`write:packages` 包含读取包；它无法限定为单个仓库，会覆盖该账号有权访问的包。
 Forgelet 的仓库绑定只限制产品内发放位置，不缩小 GitHub 凭据本身的权限。创建时显式核对 scopes 和到期日，避免额外勾选 repo/delete；
 续期通过同一仓库 Secret 更新值，并以一次真实包发布确认，不将凭据写入 YAML、计划或构建参数。
@@ -1205,7 +1262,7 @@ repository_dependencies:
 
 跨架构 act 试跑可在对应管理员 profile 的 `act` 下配置 `platform: linux/amd64`；它同时选择任务容器平台和 Docker 默认构建平台。镜像验收以 registry 的实际 `os/architecture` 和 revision label 为准。此配置代码需随新版控制面、executor 和 act worker 一起发布；本机原型验证不代表已安装桌面应用完成接入。
 
-### Mac 与 Windows WSL2 完整 act 接单（2026-11-16）
+### Mac 与 Windows WSL2 完整 act 调度（2026-11-16）
 
 Mac 应用须包含 Linux arm64 Runner/act worker，OrbStack 必须可用；Windows 应用须包含 Linux amd64 双内核并选用可用 Docker 的 WSL2 发行版。控制面配置示意：
 
@@ -1227,13 +1284,35 @@ repository_dependencies:
 
 无匹配的就绪设备则走原 Pod。Tasks main 的原 image.yml 先执行 reusable reliability，通过后构建/推送；自动 CD 仅按当前发布绑定执行。设备停止或关窗会取消当前任务。安装或升级应用请在空闲时进行，并保留旧应用、ConfigMap、Deployment 和 SQLite 备份。Windows 已在真实 WSL2 完成 Tasks 的 PG18 测试与镜像发布；不等于取消/失联专项或所有业务部署均通过，具体范围见 status。
 
-Rust 的原 `runs-on: ubuntu-24.04` 可使用相同路径，额外加入 `runner_fallbacks: {ubuntu-24.04: ubuntu-24.04}` 并将 `shitamachi/steam-cm` 加入 `runner_secrets`。profile 标签允许小写字母、数字、连字符与点号，首字符必须为字母或数字；设备登记名继续使用原来的严格校验。对应 act profile 仍须提供固定 Rust/PowerShell 工作镜像与自己的资源预算，不把它替换成 ubuntu-latest 的工具环境。
+Rust 的原 `runs-on: ubuntu-24.04` 可使用相同路径，额外加入 `runner_fallbacks: {ubuntu-24.04: ubuntu-24.04}` 并在 Runners 中授权 `shitamachi/steam-cm` 或沿用 YAML 授权。profile 标签允许小写字母、数字、连字符与点号，首字符必须为字母或数字；设备登记名继续使用原来的严格校验。对应 act profile 仍须提供固定 Rust/PowerShell 工作镜像与自己的资源预算，不把它替换成 ubuntu-latest 的工具环境。
 
 CM 原 rust-ci.yml 仅在 `workflow_dispatch` 且 `inputs.publish=true` 时推送经过 smoke 和 managed lifecycle 测试的 `registry.shitamchi.com/steam-cm:rust-<完整SHA>`，不部署生产池。仓库 secrets `STEAM_CM_REGISTRY_USERNAME` 与 `STEAM_CM_REGISTRY_PASSWORD` 通过现有加密 secrets API 配置，计划只保存名称；不可把值放进 inputs、源码或命令行参数。普通 push 保留 publish=false 行为。
 
 2026-11-16 的 CM 验收为慢速 Debian 下载调整了 `ubuntu-24.04.act.image_mirrors`：`debian:bookworm-slim` 固定到 `zot.k.mygo.rocks/forgelet/mirrors/debian-bookworm@sha256:f5b3a2dc9f35248456d0ca2945603d78001a9b225cb33db19a6e8f0732a91bef`。该变体以原固定 digest `ec31d744f83f4a73447ba045aaab9409997efe5cc706eca4890c1be36cc1606a` 为基底，只将 debian.sources 的 `http://deb.debian.org` 替换成 `http://mirrors.aliyun.com`；suites、组件和 Signed-By 保留，未关闭 apt 签名校验。参考 [Debian 镜像机制](https://www.debian.org/mirror/list) 与 [镜像提供方说明](https://developer.aliyun.com/mirror/debian)。这是管理员提供的固定基础镜像变体，不代表上游 Debian 镜像字节一致；原业务 Dockerfile 的 apt 安装与全部测试仍实际运行。成本为现有 registry 中一个额外 tag/digest 和一个小配置层，无新增常驻服务。原 digest 保留供回退，旧运行的镜像快照不追溯修改，新运行重新编译计划后使用此变体。
 
-无匹配的就绪设备则走原 Pod。Tasks main 的原 image.yml 先执行 reusable reliability，通过后构建/推送，既有 tasks 自动 CD 负责 Flux；失败不会发布。设备停止或关窗会取消当前任务。安装或升级应用请在空闲时进行，并保留旧应用、ConfigMap、Deployment 和 SQLite 备份。Windows 包尚不包含完整 act Linux 双内核，不能把 WSL2 native 通过视作此路径已通过。
+#### Windows 在线但没接到任务时
+
+1. 在 Runners 页核对执行后端、最近轮询和实际标签。设备名可以保留旧的 `wslc` 字样。当前后端是 WSL2 时，`linux-amd64-wsl2` 表示发行版内的原生执行。完整 act 还要看到对应的 Ubuntu 标签。若缺少标签，先看桌面状态里的引擎、镜像和 Docker 文件系统可用空间，默认每个 act 环境要求 24 GiB。
+2. 检查仓库已启用、GitHub App 已授权、工作流路径及触发条件匹配。先查 Runners 的仓库策略。使用系统默认时，act 自映射要求仓库在 `runner_secrets` 中，即使步骤没有使用密钥。未授权仓库、同仓库 PR 和标签推送使用原 act Pod。显式 `linux-amd64-wsl2` 只接受分支推送和分支手动运行，没有同名 Pod 时不会自动切换为 Ubuntu 工作镜像。
+3. `prefer_runner` 默认开启。设备须未暂停、空闲、近期轮询并报告与计划完全一致的环境。通常轮询后 10 秒内可被优先选择，页面在线窗口为 30 秒。act 任务结束到下一次空闲轮询之间，控制面只短暂保留刚用过的环境。若此时从 `ubuntu-latest` 切到不同镜像的 `ubuntu-24.04`，后者仍可能交给 Pod。全局并发额度由设备和 Pod 共享。已分配的 Pod 不会在设备上线后迁移。
+4. 在运行详情核对实际 `runner_id` 或 `pod_uid`。只有 `fallback_profile` 说明该计划允许回退，不能证明设备执行过。检查事件错误可区分未创建运行、调度失败和步骤失败。
+
+### steam-tasks 的日常 Mac 发布与回滚（2026-11-15实测）
+
+`/Applications/Forgelet Runner.app` 保持开启并连接现有homelab；Runner页面应显示 `guodemac-mini-lan` 在线且具备ubuntu-latest。业务main push执行 `.github/workflows/image.yml` 的reusable reliability与build-push，目标环境linux/amd64。`.github/workflows/reliability.yml` 的job预算本地已由20改为60分钟，需随业务仓库下一次提交推送；2026-11-15验收以同SHA显式bundle使用60，并未覆盖远端文件。原Go单包15分钟测试超时与步骤保留。
+
+确认测试job和build-push的实际Runner ID都为Mac，publisher输出的digest已在Zot存在，随后看Forgelet自动生成的Deploy tasks与deployment记录达到deployed。只看到run success不足以判断业务上线。Flux forgelet-tasks的observed revision须与delivery commit相同，Controller和所有Worker的镜像须为同digest，/ready、重启数及新消息ACK/Writer commit需正常。本次全链run为b17eb0aca7007c29349aae80，delivery为36de3c77b17008f11fe14d17caa6c093。
+
+日常在Forgelet该deployment详情点击回滚；对应API：
+
+```http
+POST /api/deployments/36de3c77b17008f11fe14d17caa6c093/rollback
+Content-Type: application/json
+
+{}
+```
+
+API使用既有管理员会话/认证。此次previous_digest为 `sha256:e61f2a99fd307acb0504208e6d5d8857ab36a3009bc507cecc41d8c15b32c830`，同内容已保存在Zot apps/steam-task（rollback-e61f2a99-20261115）；正常回滚仍通过GitOps与Flux，映射同时覆盖Controller和Worker。操作前确认当前delivery仍是该新版本；后续若又发布了新版本，应在最新deployment选择其上一版，不复用旧记录盲目覆盖。
 
 ### 发布目标改为直接管理workload镜像（2026-11-18）
 

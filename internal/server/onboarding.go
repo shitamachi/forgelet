@@ -113,7 +113,7 @@ func (s *Server) enableRepository(ctx context.Context, repo gh.Repository, versi
 				return Management{}, fmt.Errorf("repository name now belongs to a different GitHub repository ID; remove the old registration explicitly before reconnecting: %w", storage.ErrConflict)
 			}
 
-			next.Repositories[i] = RepositoryConfig{Name: repo.Name, RepositoryID: repo.ID, InstallationID: repo.InstallationID, Enabled: true}
+			next.Repositories[i] = RepositoryConfig{RunnerPolicy: old.RunnerPolicy, Name: repo.Name, RepositoryID: repo.ID, InstallationID: repo.InstallationID, Enabled: true}
 			found = true
 		}
 	}

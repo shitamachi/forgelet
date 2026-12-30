@@ -1,5 +1,6 @@
+import { deploymentHint } from '../lib/delivery'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useRouterState, useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -14,6 +15,7 @@ import { queries, queryClient } from '../lib/queries'
 import { date, shortSHA } from '../lib/model'
 import { Confirm, ErrorPanel, Loading, PageHeader, Status, useToast } from '../components/ui'
 export default function DeploymentDetail() {
+  const back = useRouterState({ select: (s) => s.location.state.releaseList })
   const { deploymentId } = useParams({ from: '/deployments/$deploymentId' })
   const record = useQuery(queries.delivery(deploymentId))
   const navigate = useNavigate()
@@ -27,7 +29,7 @@ export default function DeploymentDetail() {
   )
   const canRedeliver = !d.rollback_of && ['conflict', 'cancelled', 'superseded'].includes(d.state)
   const stages = [
-    { name: '运行成功', done: !['queued', 'cancelled'].includes(d.state) },
+    { name: '收到发布请求', done: true },
     { name: d.target.mode === 'pr' ? 'GitOps 合并' : 'GitOps 提交', done: Boolean(d.revision) },
     {
       name: 'Flux 已应用',
@@ -53,7 +55,7 @@ export default function DeploymentDetail() {
   }
   return (
     <>
-      <Link to="/deployments" className="back-link">
+      <Link to="/deployments" search={back} className="back-link">
         <ArrowLeft size={15} />
         发布记录
       </Link>
@@ -90,7 +92,7 @@ export default function DeploymentDetail() {
       {d.error && (
         <div className="alert alert-warning" role="alert">
           <div>
-            <strong>发布仍需处理</strong>
+            <strong>发布诊断</strong>
             <p>{d.error}</p>
           </div>
         </div>
@@ -115,11 +117,17 @@ export default function DeploymentDetail() {
           <Link to="/deployments/$deploymentId" params={{ deploymentId: d.retry_of }}>
             #{d.retry_of.slice(0, 8)}
           </Link>
-          ；原记录与构建结果保留。
+          。原记录和构建结果保留。
         </p>
       )}
       <section className="panel delivery-progress">
-        <h2>发布进度</h2>
+        <div className="progress-title">
+          <h2>发布进度</h2>
+          <Link className="text-link" to="/targets" search={{ q: d.target.name }}>
+            查看目标配置
+          </Link>
+        </div>
+        <p className="release-hint">{deploymentHint(d)}</p>
         <ol>
           {stages.map((s) => (
             <li key={s.name} className={s.done ? 'stage-complete' : ''}>
@@ -129,11 +137,11 @@ export default function DeploymentDetail() {
           ))}
         </ol>
         {d.state === 'awaiting_merge' && (
-          <p className="section-note">等待 GitOps pull request 合并，合并后自动跟踪 Flux 部署。</p>
+          <p className="section-note">等待 GitOps 拉取请求合并，合并后自动跟踪 Flux 部署。</p>
         )}
         {d.state === 'delivered' && (
           <p className="section-note">
-            GitOps 已提交；应用镜像、revision 和就绪副本全部吻合后才会显示“已部署”。
+            GitOps 已提交。正在核对集群版本、应用镜像和就绪副本，全部符合预期后显示“已部署”。
           </p>
         )}
       </section>
@@ -149,11 +157,11 @@ export default function DeploymentDetail() {
             <dd>{d.target.container}</dd>
             <dt>镜像</dt>
             <dd className="break-all">{d.target.image}</dd>
-            <dt>当前 digest</dt>
+            <dt>本次镜像摘要</dt>
             <dd>
               <code className="break-all">{d.digest}</code>
             </dd>
-            <dt>上一 digest</dt>
+            <dt>上一镜像摘要</dt>
             <dd>
               <code className="break-all">{d.previous_digest || '暂无'}</code>
             </dd>
@@ -196,11 +204,11 @@ export default function DeploymentDetail() {
                 '等待创建'
               )}
             </dd>
-            <dt>目标 revision</dt>
+            <dt>目标版本</dt>
             <dd>
               <code className="break-all">{d.revision || '等待发布'}</code>
             </dd>
-            <dt>已观测 revision</dt>
+            <dt>集群当前版本</dt>
             <dd>
               <code className="break-all">{d.observed_revision || '等待集群反馈'}</code>
             </dd>
@@ -239,10 +247,12 @@ export default function DeploymentDetail() {
           onClose={() => setConfirm(null)}
         >
           <p>
-            将为 <strong>{d.target.name}</strong> 创建新的 GitOps 提交，只恢复上一镜像
-            digest。发布结果仍由 Flux 和应用就绪状态确认。
+            将为 <strong>{d.target.name}</strong> 创建新的 GitOps
+            提交，只恢复上一镜像版本。发布结果仍由 Flux 和应用就绪状态确认。
           </p>
-          <code className="confirm-id">{d.previous_digest}</code>
+          <div className="version-diff">
+            本次镜像<code>{d.digest}</code>将恢复为<code>{d.previous_digest}</code>
+          </div>
         </Confirm>
       )}
     </>

@@ -36,7 +36,7 @@ const statusLabels: Record<string, string> = {
   online: '在线',
   offline: '离线',
   busy: '执行中',
-  paused: '暂停接单',
+  paused: '已暂停调度',
 }
 export function Status({
   state,

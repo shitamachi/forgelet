@@ -1,0 +1,637 @@
+.area-tabs {
+  display: flex;
+  gap: 26px;
+  margin: -4px 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+.area-tabs a {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  padding: 11px 2px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.area-tabs a.active,
+.area-tabs a[aria-current='page'],
+.area-tabs a:hover {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.list-panel {
+  min-width: 0;
+  background: white;
+  border-radius: 10px;
+}
+.list-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(150px, 1.2fr) minmax(130px, 1fr) minmax(
+      120px,
+      0.95fr
+    );
+  gap: 14px;
+  padding: 18px 22px 15px;
+}
+.list-input {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #42506b;
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 0;
+}
+.list-input select,
+.list-input .search-field {
+  height: 37px;
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  font-weight: 400;
+  background: #fff;
+  border-radius: 7px;
+}
+.list-input .search-field {
+  flex: none;
+}
+.list-input .search-field input {
+  font-size: 13px;
+  flex: 1;
+}
+.list-input button {
+  display: flex;
+}
+.list-results,
+.list-results > div,
+.list-pages,
+.page-turn,
+.page-turn label,
+.progress-title,
+.source-badge,
+.target-route header,
+.list-sub-link,
+.list-open {
+  display: flex;
+  align-items: center;
+}
+.list-results,
+.list-pages {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.list-results {
+  border-top: 1px solid #eef1f6;
+  padding: 10px 22px;
+  min-height: 52px;
+}
+.list-results > div:first-child {
+  margin-right: auto;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.list-results strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.status-choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.status-choices button,
+.list-warning {
+  padding: 6px 11px;
+  border-radius: 6px;
+  color: #556480;
+}
+.status-choices button:hover,
+.page-turn button:hover,
+.top-paging button:hover {
+  background: #f1f4fb;
+}
+.status-choices button[aria-pressed='true'] {
+  background: #e9edff;
+  color: #3348bd;
+  font-weight: 600;
+}
+.list-warning {
+  background: #fff5e4;
+  color: #884e07;
+}
+.list-warning[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px #f2bc74;
+}
+.list-pages {
+  border-top: 1px solid var(--border);
+  padding: 13px 21px;
+  justify-content: flex-end;
+}
+.list-pages > span {
+  margin-right: auto;
+}
+.list-pages select {
+  padding: 6px 8px;
+}
+.top-paging,
+.page-turn {
+  gap: 8px;
+}
+.page-turn label {
+  gap: 6px;
+}
+.page-turn button,
+.top-paging button {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  height: 30px;
+  width: 30px;
+}
+.top-paging button {
+  height: 26px;
+  width: 26px;
+}
+.page-turn input {
+  width: 54px;
+  padding: 5px 3px;
+  text-align: center;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+.page-turn input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.list-panel .run-table,
+.list-panel .history-table,
+.list-panel .workflow-table {
+  border-top: 1px solid var(--border);
+}
+.history-table :is(th, td),
+.workflow-table :is(th, td) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.release-table td:nth-child(2) {
+  max-width: 255px;
+}
+.release-table td:nth-child(3) {
+  max-width: 210px;
+}
+.release-table td:nth-last-child(-n + 2) {
+  white-space: nowrap;
+}
+.list-sub-link,
+.list-open {
+  gap: 3px;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.list-sub-link {
+  margin-top: 6px;
+  width: fit-content;
+}
+.list-sub-link:hover,
+.list-open:hover {
+  text-decoration: underline;
+}
+.source-badge {
+  gap: 6px;
+  color: #415474;
+  font-size: 12px;
+  font-weight: 500;
+}
+.list-note,
+.field-explanation,
+.target-intro {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.list-note {
+  margin: 14px 2px;
+}
+.field-explanation {
+  margin-top: -12px;
+}
+.rule-notice {
+  padding: 10px 12px;
+  background: #fff6e6;
+  color: #8f5000;
+  border-radius: 6px;
+}
+.progress-title {
+  justify-content: space-between;
+  gap: 10px;
+}
+.release-hint {
+  margin: 12px 0;
+  color: #475878;
+  font-size: 13px;
+}
+.target-route {
+  border-top: 1px solid var(--border);
+  padding: 20px 22px;
+  overflow-wrap: anywhere;
+}
+.target-route header {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.target-route .row-actions {
+  margin-left: auto;
+  gap: 12px;
+}
+.route-stops {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  padding: 16px 19px;
+  margin: 14px 0 12px;
+  background: #f6f8fc;
+  border-radius: 8px;
+}
+.route-stops > svg {
+  color: #8898b0;
+}
+.route-stops > div {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.route-stops span,
+.route-stops small,
+.target-route details {
+  font-size: 12px;
+  color: var(--muted);
+}
+.route-stops span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.route-stops strong {
+  font-weight: 600;
+}
+.target-route summary {
+  cursor: pointer;
+  color: #546687;
+}
+.target-route dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 20px;
+  margin-top: 14px;
+}
+.target-route dd {
+  color: var(--ink);
+  margin: 0;
+}
+.repository-filters {
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.repository-filters .list-filters {
+  grid-template-columns: minmax(160px, 2fr) minmax(130px, 1fr) minmax(130px, 1fr);
+}
+.repository-row-title p a.text-link {
+  font-size: 12px;
+  color: var(--accent);
+}
+.repository-workspace > .list-pages {
+  border-top: 0;
+}
+.dialog:has(.repository-onboarding-picker) {
+  width: min(720px, calc(100vw - 28px));
+  max-height: 90dvh;
+}
+.dialog[open]:has(.repository-onboarding-picker) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dialog .repository-onboarding-picker {
+  min-height: 0;
+  max-height: none;
+  padding: 16px 22px 0;
+}
+.dialog .repository-onboarding-picker:not(:has(.repository-results)) {
+  padding-bottom: 20px;
+}
+.repository-onboarding-picker:has(.repository-results) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.repository-onboarding-picker > .section-note {
+  margin: 0 0 12px;
+}
+.repository-picker-search {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.picker-options {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 12px;
+}
+.repository-results {
+  min-height: 0;
+  max-height: min(47dvh, 480px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-top: 1px solid var(--border);
+  padding-right: 6px;
+}
+.repository-onboarding-picker .list-pages {
+  padding: 13px 0;
+  flex: none;
+}
+.repository-picker-search .repository-search input {
+  flex: 1;
+  min-width: 0;
+}
+.repository-result {
+  overflow-wrap: anywhere;
+}
+body:has(.dialog[open]) {
+  overflow: hidden;
+}
+@media (max-width: 1160px) {
+  .list-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .list-results > div:first-child {
+    gap: 8px;
+  }
+  .status-choices {
+    gap: 2px;
+  }
+  .status-choices button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 800px) {
+  .route-stops {
+    gap: 10px;
+    padding: 14px;
+  }
+  .target-route {
+    padding: 16px;
+  }
+  .list-filters,
+  .list-results,
+  .list-pages {
+    padding-inline: 14px;
+  }
+  .list-results {
+    gap: 10px;
+  }
+  .list-filters {
+    gap: 10px;
+  }
+  .repository-filters .list-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .repository-filters .list-input:first-child {
+    grid-column: 1/-1;
+  }
+  .list-panel .release-table,
+  .list-panel .workflow-table,
+  .list-panel .run-table {
+    min-width: 0;
+  }
+}
+@media (max-width: 680px) {
+  .list-pages {
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .list-pages > span {
+    margin-right: 0;
+  }
+  .list-pages select {
+    font-size: 11px;
+    padding: 5px;
+  }
+  .list-pages .page-turn {
+    gap: 4px;
+  }
+  .page-turn input {
+    width: 37px;
+  }
+  .list-filters .list-input:first-child {
+    grid-column: 1/-1;
+  }
+  .list-filters .list-input:nth-child(4) {
+    grid-column: 1/-1;
+  }
+  .list-results > div:first-child {
+    width: 100%;
+  }
+  .list-results > span {
+    margin-right: auto;
+  }
+  .target-route .row-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+  .route-stops {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .route-stops > svg {
+    display: none;
+  }
+  .route-stops > div {
+    grid-template-columns: 90px minmax(0, 1fr);
+    align-items: start;
+  }
+  .route-stops small {
+    grid-column: 2;
+  }
+  .route-stops > div + svg + div {
+    border-top: 1px solid #e5eaf3;
+    padding-top: 11px;
+  }
+  .repository-onboarding-picker .picker-options {
+    gap: 6px;
+  }
+  .picker-options .list-input select {
+    font-size: 12px;
+    padding: 5px 3px;
+  }
+  .dialog .repository-onboarding-picker {
+    padding: 12px 13px 0;
+  }
+  .repository-onboarding-picker > .section-note {
+    font-size: 12px;
+  }
+  .dialog .repository-results {
+    max-height: 48dvh;
+  }
+  .repository-result strong {
+    font-size: 13px;
+  }
+  .list-panel :is(.run-table, .release-table, .workflow-table) :is(thead) {
+    display: none;
+  }
+  .list-panel :is(.run-table, .release-table, .workflow-table),
+  .list-panel :is(.run-table, .release-table, .workflow-table) tbody {
+    display: block;
+  }
+  .list-panel :is(.run-table, .release-table, .workflow-table) tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 16px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .list-panel :is(.run-table, .release-table, .workflow-table) td {
+    border: 0;
+    max-width: none;
+    white-space: normal;
+    width: auto;
+    padding: 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .list-panel .run-table td:nth-child(5) {
+    grid-column: 1/-1;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  .list-panel .run-table td:nth-child(5) .row-secondary {
+    margin: 0;
+  }
+  .list-panel .release-table td:first-child,
+  .list-panel .release-table td:nth-child(2),
+  .list-panel .workflow-table td:first-child,
+  .list-panel .workflow-table td:last-child {
+    grid-column: 1/-1;
+  }
+  .list-panel .release-table td:last-child {
+    grid-column: 1/-1;
+  }
+  .list-panel .workflow-table .row-actions {
+    justify-content: flex-start;
+  }
+}
+@media (max-height: 540px) {
+  .dialog[open]:has(.repository-results) {
+    max-height: 96dvh;
+  }
+  .dialog:has(.repository-results) .dialog-header {
+    padding-block: 7px;
+  }
+  .repository-onboarding-picker:has(.repository-results) > .section-note,
+  .picker-options .list-input > span {
+    display: none;
+  }
+  .repository-picker-search {
+    flex-direction: row;
+    gap: 7px;
+    margin-bottom: 7px;
+  }
+  .repository-picker-search > * {
+    min-width: 0;
+  }
+  .repository-picker-search .repository-search {
+    flex: 1;
+  }
+  .repository-picker-search .picker-options {
+    flex: 1.6;
+  }
+  .repository-onboarding-picker .list-pages {
+    padding: 7px 0;
+  }
+}
+
+.dialog .repository-onboarding-picker > .section-note {
+  padding: 0;
+}
+.dialog .repository-search:focus-within {
+  outline: 2px solid #c0caff;
+  outline-offset: 1px;
+}
+@media (max-width: 680px) {
+  .repository-onboarding-picker .list-pages .page-turn {
+    margin-left: auto;
+  }
+  .repository-onboarding-picker .list-pages {
+    gap: 6px;
+  }
+}
+
+.workflow-import {
+  padding: 13px;
+  background: #f5f7fb;
+  border-radius: 7px;
+}
+.workflow-import summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.workflow-import p,
+.workflow-import label {
+  display: block;
+  margin: 10px 0;
+}
+.workflow-import input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.release-error {
+  font-size: 12px;
+  margin-top: 5px;
+}
+.release-error summary {
+  color: #ab3652;
+  cursor: pointer;
+}
+.release-error p {
+  margin-top: 6px;
+  max-height: 10em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.dialog[open]:has(.target-editor),
+.dialog[open]:has(.workflow-import) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: 92dvh;
+}
+.dialog:has(.target-editor) > form,
+.dialog:has(.workflow-import) > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.dialog:has(.target-editor) .dialog-body,
+.dialog:has(.workflow-import) .dialog-body {
+  max-height: none;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.dialog:has(.workflow-import) {
+  width: min(680px, calc(100vw - 28px));
+}
+.dialog:has(.target-editor) fieldset {
+  min-width: 0;
+}

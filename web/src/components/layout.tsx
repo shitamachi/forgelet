@@ -5,6 +5,8 @@ import {
   Activity,
   ArrowUpRight,
   Boxes,
+  Settings,
+  Contact,
   ChevronRight,
   CirclePlay,
   HardDrive,
@@ -22,14 +24,12 @@ import { ToastProvider } from './ui'
 const links = [
   { to: '/', label: '工作台', icon: LayoutDashboard },
   { to: '/runs', label: '运行记录', icon: CirclePlay },
-  { to: '/deployments', label: '发布', icon: Rocket },
-  { to: '/connections', label: '仓库接入', icon: Boxes },
-  { to: '/workflows', label: 'Workflows', icon: CirclePlay },
-  { to: '/targets', label: '发布目标', icon: Rocket },
+  { to: '/deployments', label: '发布管理', icon: Rocket },
+  { to: '/connections', label: '仓库与工作流', icon: Boxes },
   { to: '/runners', label: 'Runners', icon: Monitor },
-  { to: '/repositories', label: '仓库设置', icon: Boxes },
+  { to: '/repositories', label: '变量与密钥', icon: Settings },
   { to: '/system', label: '系统', icon: Settings2 },
-  { to: '/account', label: '账号', icon: Settings2 },
+  { to: '/account', label: '账号', icon: Contact },
 ] as const
 function Brand() {
   return (
@@ -50,7 +50,9 @@ export default function Layout() {
   const status = useQuery(queries.status)
   const config = useQuery(queries.config)
   const disk = status.data?.disk
-  const current = links.find((l) => l.to !== '/' && pathname.startsWith(l.to)) || links[0]
+  const parent =
+    pathname === '/targets' ? '/deployments' : pathname === '/workflows' ? '/connections' : pathname
+  const current = links.find((l) => l.to !== '/' && parent.startsWith(l.to)) || links[0]
   return (
     <ToastProvider>
       <a className="skip-link" href="#main">
@@ -77,20 +79,24 @@ export default function Layout() {
             <span className="workspace-tag">CI/CD</span>
           </div>
           <nav aria-label="主导航">
-            {links.map(({ to, label, icon: Icon }) => (
-              <Link
-                key={to}
-                to={to}
-                activeOptions={{ exact: to === '/' }}
-                onClick={() => setOpen(false)}
-                className="nav-link"
-                activeProps={{ className: 'nav-link nav-link-active' }}
-              >
-                <Icon size={18} />
-                <span>{label}</span>
-                {to === '/runs' && <span className="nav-hint">CI</span>}
-                {to === '/deployments' && <span className="nav-hint">CD</span>}
-              </Link>
+            {['运行与发布', '项目配置', '系统管理'].map((group, i) => (
+              <div className="nav-group" key={group}>
+                <h2>{group}</h2>
+                {links.slice([0, 3, 6][i], [3, 6, 8][i]).map(({ to, label, icon: Icon }) => (
+                  <Link
+                    key={to}
+                    to={to}
+                    activeOptions={{ exact: to === '/' }}
+                    onClick={() => setOpen(false)}
+                    className={current.to === to ? 'nav-link nav-link-active' : 'nav-link'}
+                  >
+                    <Icon size={18} />
+                    <span>{label}</span>
+                    {to === '/runs' && <span className="nav-hint">CI</span>}
+                    {to === '/deployments' && <span className="nav-hint">CD</span>}
+                  </Link>
+                ))}
+              </div>
             ))}
           </nav>
           <div className="sidebar-bottom">
@@ -114,7 +120,7 @@ export default function Layout() {
             </div>
             <div className="sidebar-detail">
               <Activity size={14} />
-              {config.data?.max_parallel ?? '—'} 个并发任务
+              并发上限 {config.data?.max_parallel ?? '—'} 个任务
             </div>
           </div>
         </aside>
@@ -131,6 +137,18 @@ export default function Layout() {
               <span>Homelab</span>
               <ChevronRight size={14} />
               <strong>{current.label}</strong>
+              {parent !== current.to && (
+                <>
+                  <ChevronRight size={14} />
+                  <span>
+                    {pathname === '/runs/new'
+                      ? '手动运行'
+                      : pathname.startsWith('/runs/')
+                        ? '运行详情'
+                        : '发布详情'}
+                  </span>
+                </>
+              )}
             </div>
             <a
               href="https://github.com/shitamachi/forgelet"

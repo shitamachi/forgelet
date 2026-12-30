@@ -1,27 +1,30 @@
+import { Targets, Workflows } from './configuration-lists'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { Plus, Pencil, Trash2, Play, RefreshCw } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import { parseInputs } from '../lib/model'
 import { api } from '../lib/api'
 import { queries, queryClient } from '../lib/queries'
 import type { Management, RepositoryConfig, WorkflowConfig, Target } from '../lib/types'
-import { Confirm, Dialog, Empty, ErrorPanel, Loading, PageHeader, useToast } from '../components/ui'
+import { Confirm, Dialog, ErrorPanel, Loading, useToast } from '../components/ui'
 
 import RepositoryConnections from './repository-connections'
 
 type Section = 'connections' | 'workflows' | 'targets'
-type Edit = { section: Section; index: number }
-const titles = { connections: '仓库接入', workflows: 'Workflows', targets: '发布目标' }
+type Edit = { section: Section; index: number; repo?: string }
+const titles = { connections: '仓库接入', workflows: '工作流', targets: '发布目标' }
 const template =
   'name: Managed check\non: push\njobs:\n  check:\n    runs-on: homelab\n    steps:\n      - run: echo workflow-ready\n'
 export default function Configuration({ section }: { section: Section }) {
-  const query = useQuery({
-    queryKey: ['management'],
-    queryFn: ({ signal }) => api.management(signal),
-  })
   const [edit, setEdit] = useState<Edit | null>(null)
   const [remove, setRemove] = useState<Edit | null>(null)
+  const query = useQuery({
+    queryKey: ['management'],
+    // Keep row indexes tied to the version that opened the dialog.
+    enabled: !edit && !remove,
+    queryFn: ({ signal }) => api.management(signal),
+  })
   const [inspect, setInspect] = useState<string | null>(null)
   const [dispatch, setDispatch] = useState<WorkflowConfig | null>(null)
   const toast = useToast()
@@ -34,12 +37,6 @@ export default function Configuration({ section }: { section: Section }) {
   if (query.isPending) return <Loading />
   if (query.isError) return <ErrorPanel error={query.error} retry={() => void query.refetch()} />
   const doc = query.data
-  const rows =
-    section === 'connections'
-      ? doc.repositories
-      : section === 'workflows'
-        ? doc.workflows
-        : doc.targets
   async function deleteEntry() {
     if (!remove) return
     const next = structuredClone(doc)
@@ -52,135 +49,12 @@ export default function Configuration({ section }: { section: Section }) {
     else next.targets.splice(remove.index, 1)
     await save(next)
   }
-  const legacy = (
-    <>
-      <PageHeader
-        title={titles[section]}
-        description={
-          section === 'connections'
-            ? '授权 GitHub 仓库，启用 CI，检查并运行第一个 workflow。'
-            : section === 'workflows'
-              ? '管理触发路径、启停与 YAML 来源；使用固定提交手动运行。'
-              : '配置 GitOps 投递与 Flux 观测目标。'
-        }
-        actions={
-          <>
-            <button className="button" onClick={() => void query.refetch()}>
-              <RefreshCw size={15} />
-              重新加载
-            </button>
-            <button
-              className="button button-primary"
-              onClick={() => setEdit({ section, index: -1 })}
-            >
-              <Plus size={15} />
-              {section === 'connections' ? '手动登记（高级）' : `新增${titles[section]}`}
-            </button>
-          </>
-        }
-      />
-      <nav className="configuration-tabs" aria-label="配置导航">
-        {(['connections', 'workflows', 'targets'] as const).map((s) => (
-          <Link to={`/${s}`} key={s} className={s === section ? 'button button-primary' : 'button'}>
-            {titles[s]}
-          </Link>
-        ))}
-      </nav>
-      <section className="panel">
-        <p className="section-note">
-          保存后即时生效并持久化，版本 {doc.version}。
-          {section === 'connections'
-            ? 'GitHub App 安装与 webhook 需在 GitHub 授权；这里登记已有 installation，不会授予新权限。'
-            : section === 'workflows'
-              ? '未登记规则的仓库继续读取 Git 文件；有规则后只执行已启用的登记路径。控制面 YAML 不会写回 Git。'
-              : '修改用于后续投递；已创建的发布记录保留自己的目标快照。'}
-        </p>
-        {!rows.length ? (
-          <Empty title="尚无配置" />
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>名称 / 路径</th>
-                  <th>来源 / 状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((_, index) => {
-                  const repo = section === 'connections' ? doc.repositories[index] : undefined
-                  const workflow = section === 'workflows' ? doc.workflows[index] : undefined
-                  const target = section === 'targets' ? doc.targets[index] : undefined
-                  return (
-                    <tr key={index}>
-                      <td>
-                        <strong>{repo?.name || workflow?.path || target?.name}</strong>
-                        <div className="row-secondary">
-                          {workflow?.repository ||
-                            target?.repository ||
-                            `installation ${repo?.installation_id}`}
-                        </div>
-                      </td>
-                      <td>
-                        {repo
-                          ? repo.enabled
-                            ? '已启用'
-                            : '已停用'
-                          : workflow
-                            ? `${workflow.enabled ? '已启用' : '已停用'} · ${workflow.source ? '控制面 YAML' : 'Git 文件'}`
-                            : `${target?.mode} · ${target?.namespace}/${target?.deployment}`}
-                      </td>
-                      <td>
-                        <div className="row-actions">
-                          {repo && (
-                            <button
-                              className="button button-small"
-                              onClick={() => setInspect(repo.name)}
-                            >
-                              检查接入
-                            </button>
-                          )}
-                          {workflow && (
-                            <button
-                              className="button button-small"
-                              disabled={
-                                !workflow.enabled ||
-                                !doc.repositories.find((r) => r.name === workflow.repository)
-                                  ?.enabled
-                              }
-                              onClick={() => setDispatch(workflow)}
-                            >
-                              <Play size={14} />
-                              运行
-                            </button>
-                          )}
-                          <button
-                            className="icon-button"
-                            aria-label={`编辑 ${repo?.name || workflow?.path || target?.name}`}
-                            onClick={() => setEdit({ section, index })}
-                          >
-                            <Pencil size={15} />
-                          </button>
-                          <button
-                            className="icon-button danger-text"
-                            aria-label={`删除 ${repo?.name || workflow?.path || target?.name}`}
-                            onClick={() => setRemove({ section, index })}
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    </>
-  )
+  const listProps = {
+    doc,
+    reload: () => void query.refetch(),
+    edit: (index: number, repo?: string) => setEdit({ section, index, repo }),
+    remove: (index: number) => setRemove({ section, index }),
+  }
   return (
     <>
       {section === 'connections' ? (
@@ -192,8 +66,10 @@ export default function Configuration({ section }: { section: Section }) {
           inspect={setInspect}
           save={save}
         />
+      ) : section === 'workflows' ? (
+        <Workflows {...listProps} run={setDispatch} />
       ) : (
-        legacy
+        <Targets {...listProps} />
       )}
       {edit && (
         <Editor
@@ -209,16 +85,35 @@ export default function Configuration({ section }: { section: Section }) {
       )}
       {remove && (
         <Confirm
-          title="删除配置？"
+          title={
+            remove.section === 'connections'
+              ? '移除仓库？'
+              : remove.section === 'targets'
+                ? '删除发布目标？'
+                : '删除工作流规则？'
+          }
           label="确认删除配置"
           onClose={() => setRemove(null)}
           onConfirm={deleteEntry}
         >
+          <strong>
+            {remove.section === 'connections'
+              ? doc.repositories[remove.index].name
+              : remove.section === 'targets'
+                ? doc.targets[remove.index].name
+                : doc.workflows[remove.index].repository + ' / ' + doc.workflows[remove.index].path}
+          </strong>
           <p>
             {remove.section === 'connections'
-              ? '同时移除该仓库的 workflow 与发布目标配置。'
-              : '后续事件或投递将使用更新后的配置。'}
-            运行历史与已创建发布不删除。移除目标后，尚未发起投递的任务将无法使用该目标。
+              ? '同时移除该仓库的工作流规则、Runner 策略与发布目标。'
+              : remove.section === 'targets'
+                ? '尚未发起发布的任务将无法使用该目标。'
+                : doc.workflows.filter(
+                      (w) => w.repository === doc.workflows[remove.index].repository,
+                    ).length === 1
+                  ? '这是该仓库的最后一条规则。删除后将恢复自动发现 Git 中的工作流。'
+                  : '后续事件将不再使用这条工作流规则。'}
+            原运行和发布记录保留。
           </p>
         </Confirm>
       )}
@@ -251,6 +146,9 @@ function Editor({
   const repository = doc.repositories[edit.index],
     workflow = doc.workflows[edit.index],
     target = doc.targets[edit.index]
+  const [ruleRepo, setRuleRepo] = useState(
+    workflow?.repository ?? edit.repo ?? doc.repositories[0]?.name,
+  )
   const [source, setSource] = useState(edit.section === 'workflows' ? workflow?.source || '' : '')
   const [automatic, setAutomatic] = useState(Boolean(target?.on_success))
   const [mode, setMode] = useState(workflow?.source ? 'managed' : 'git')
@@ -267,6 +165,7 @@ function Editor({
     try {
       if (edit.section === 'connections') {
         const r: RepositoryConfig = {
+          ...repository,
           repository_id: repository?.name === value('name') ? repository.repository_id : undefined,
           name: value('name'),
           installation_id: Number(value('installation_id')),
@@ -367,15 +266,21 @@ function Editor({
                   aria-label="仓库"
                   name="repository"
                   required
-                  defaultValue={workflow?.repository}
+                  value={ruleRepo}
+                  onChange={(e) => setRuleRepo(e.target.value)}
                 >
                   {doc.repositories.map((r) => (
                     <option key={r.name}>{r.name}</option>
                   ))}
                 </select>
               </label>
+              {!doc.workflows.some((w) => w.repository === ruleRepo) && (
+                <p className="rule-notice">
+                  这是该仓库的第一条规则。保存后将停止自动发现，未登记的工作流将不再触发。
+                </p>
+              )}
               <label>
-                Workflow 路径
+                工作流路径
                 <input
                   name="path"
                   required
@@ -385,14 +290,19 @@ function Editor({
               <label>
                 来源
                 <select
-                  aria-label="Workflow 来源"
+                  aria-label="工作流来源"
                   value={mode}
                   onChange={(e) => setMode(e.target.value)}
                 >
-                  <option value="git">Git 文件（事件 SHA）</option>
-                  <option value="managed">控制面保存 YAML</option>
+                  <option value="git">从触发事件对应的 Git 提交读取</option>
+                  <option value="managed">在 Forgelet 中保存 YAML</option>
                 </select>
               </label>
+              <p className="field-explanation">
+                {mode === 'git'
+                  ? '每次运行都从触发事件对应的提交读取 YAML。'
+                  : '使用在这里保存的 YAML。修改不会写回 Git 仓库。'}
+              </p>
               <label>
                 镜像分组
                 <input
@@ -408,15 +318,14 @@ function Editor({
                   ))}
                 </datalist>
                 <span className="field-hint">
-                  使用管理员在执行 profile 中配置的分组，逗号分隔。留空准备全部已有镜像；不修改
-                  GitHub YAML。
+                  填写执行环境中已配置的分组，用逗号分隔。留空会准备所有已有镜像。
                 </span>
               </label>
               {mode === 'managed' && (
                 <label>
-                  Workflow YAML
+                  工作流 YAML
                   <textarea
-                    aria-label="Workflow YAML"
+                    aria-label="工作流 YAML"
                     rows={12}
                     className="code-input"
                     required
@@ -430,81 +339,114 @@ function Editor({
               )}
               <label className="check-label">
                 <input name="enabled" type="checkbox" defaultChecked={workflow?.enabled ?? true} />
-                启用 workflow
+                启用工作流
               </label>
-              <label>
-                查看 Git 固定 SHA
-                <input
-                  aria-label="查看 Git 固定 SHA"
-                  placeholder="40 位 commit SHA"
-                  onChange={(e) => setPreview(e.target.value)}
-                />
-              </label>
-              <button
-                className="button"
-                type="button"
-                onClick={async (e) => {
-                  const form = e.currentTarget.form!
-                  setPending(true)
-                  setError(undefined)
-                  try {
-                    const files = await api.inspect(
-                      String(new FormData(form).get('repository')),
-                      preview,
-                    )
-                    const found = files.find(
-                      (w) => w.path === String(new FormData(form).get('path')),
-                    )
-                    if (!found) throw new Error('该提交没有这个 workflow')
-                    setSource(found.source)
-                    setMode('managed')
-                  } catch (e) {
-                    setError(e)
-                  } finally {
-                    setPending(false)
-                  }
-                }}
-              >
-                读取 Git 源码为编辑副本
-              </button>
+              <details className="workflow-import">
+                <summary>从 Git 提交导入 YAML（可选）</summary>
+                <p>读取上方工作流路径，导入成功后会替换编辑区内容。保存前不会生效。</p>
+                <label>
+                  提交 SHA
+                  <input
+                    aria-label="从指定提交导入 YAML（可选）"
+                    placeholder="40 位 commit SHA"
+                    onChange={(e) => setPreview(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="button"
+                  type="button"
+                  disabled={pending || !/^[a-fA-F0-9]{40}$/.test(preview)}
+                  onClick={async (e) => {
+                    const form = e.currentTarget.form!
+                    setPending(true)
+                    setError(undefined)
+                    try {
+                      const files = await api.inspect(
+                        String(new FormData(form).get('repository')),
+                        preview,
+                      )
+                      const found = files.find(
+                        (w) => w.path === String(new FormData(form).get('path')),
+                      )
+                      if (!found) throw new Error('该提交没有这个工作流')
+                      setSource(found.source)
+                      setMode('managed')
+                    } catch (e) {
+                      setError(e)
+                    } finally {
+                      setPending(false)
+                    }
+                  }}
+                >
+                  导入并切换为托管 YAML
+                </button>
+              </details>
             </>
           ) : (
             <>
-              {targetFields.map(([key, label]) => (
-                <label key={key}>
-                  {label}
-                  {key === 'mode' ? (
-                    <select name={key} defaultValue={target?.mode || 'direct'}>
-                      <option value="direct">direct</option>
-                      <option value="pr">pr</option>
-                    </select>
-                  ) : (
-                    <input
-                      name={key}
-                      required={key !== 'git_url' && key !== 'workload_path'}
-                      defaultValue={target?.[key] ?? targetDefaults[key] ?? ''}
-                      type={key === 'installation_id' ? 'number' : 'text'}
-                      min={key === 'installation_id' ? 1 : undefined}
-                    />
-                  )}
-                </label>
-              ))}
-              <label>
+              <div className="target-editor">
+                <datalist id="source-repos">
+                  {doc.repositories.map((r) => (
+                    <option key={r.name} value={r.name} />
+                  ))}
+                </datalist>
+                <p className="target-intro">
+                  保存不会立即发布。填写以下四组信息，最后选择由工作流发起发布，或在成功后自动发布。
+                </p>
+                {targetSections.map(([title, hint, keys]) => (
+                  <fieldset key={title}>
+                    <legend>{title}</legend>
+                    <p>{hint}</p>
+                    <div className="target-grid">
+                      {keys.map((key) => {
+                        const label = targetFields.find(([id]) => id === key)![1]
+                        return (
+                          <label key={key}>
+                            {label}
+                            {key === 'mode' ? (
+                              <select name={key} defaultValue={target?.mode || 'direct'}>
+                                <option value="direct">直接提交到 GitOps 分支</option>
+                                <option value="pr">创建拉取请求，等待合并</option>
+                              </select>
+                            ) : (
+                              <input
+                                name={key}
+                                required={key !== 'git_url' && key !== 'workload_path'}
+                                defaultValue={
+                                  target?.[key] ??
+                                  (key === 'source_repository' ? edit.repo : targetDefaults[key]) ??
+                                  ''
+                                }
+                                list={key === 'source_repository' ? 'source-repos' : undefined}
+                                placeholder={targetExamples[key]}
+                                type={key === 'installation_id' ? 'number' : 'text'}
+                                min={key === 'installation_id' ? 1 : undefined}
+                              />
+                            )}
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </fieldset>
+                ))}
+              </div>
+              <label className="check-label">
                 <input
                   type="checkbox"
                   checked={automatic}
                   onChange={(e) => setAutomatic(e.target.checked)}
                 />
-                原始 workflow 成功后自动发布
+                工作流成功后自动发布
               </label>
+              <p className="field-explanation">
+                {automatic
+                  ? '仅处理来源分支上的推送。工作流全部成功后，使用下方任务输出的镜像摘要发布。'
+                  : '当前由工作流通过 forgelet/deploy@v1 指定此目标。仅构建镜像不会触发发布。'}
+              </p>
               {automatic && (
                 <>
-                  <p>
-                    仅匹配来源仓库与分支的 push。全部原始任务成功后，使用镜像任务输出的 digest
-                    发布。
-                  </p>
                   <label>
-                    发布 workflow 路径
+                    发布工作流路径
                     <input
                       name="automatic_workflow"
                       required
@@ -522,7 +464,7 @@ function Editor({
                     />
                   </label>
                   <label>
-                    发布执行 profile
+                    发布执行环境
                     <input
                       name="automatic_profile"
                       required
@@ -550,9 +492,9 @@ function Editor({
 const targetFields = [
   ['name', '目标名称'],
   ['source_repository', '来源仓库'],
-  ['source_ref', '来源 ref'],
+  ['source_ref', '来源分支（完整 ref）'],
   ['repository', 'GitOps 仓库'],
-  ['installation_id', 'Installation ID'],
+  ['installation_id', 'GitOps 仓库的 App 安装 ID'],
   ['branch', 'GitOps 分支'],
   ['path', 'Kustomize 文件'],
   ['workload_path', 'Deployment 文件（可选）'],
@@ -560,16 +502,52 @@ const targetFields = [
   ['image', '镜像地址'],
   ['image_name', '镜像映射名称 / 原镜像仓库'],
   ['git_url', 'Git URL（可选）'],
-  ['flux_namespace', 'Flux namespace'],
+  ['flux_namespace', 'Flux 命名空间'],
   ['kustomization', 'Kustomization 名称'],
-  ['namespace', '应用 namespace'],
+  ['namespace', '应用命名空间'],
   ['deployment', 'Deployment 名称'],
   ['container', '容器名称'],
 ] as const
+const targetSections = [
+  [
+    '构建来源',
+    '指定可发布的仓库和完整分支引用，例如 refs/heads/main。',
+    ['name', 'source_repository', 'source_ref'],
+  ],
+  [
+    'GitOps 交付',
+    '填写保存部署文件的仓库及其 GitHub App 安装编号。选择直接更新分支，或合并后生效。',
+    ['repository', 'installation_id', 'branch', 'mode', 'path', 'workload_path', 'git_url'],
+  ],
+  [
+    '镜像映射',
+    '镜像地址是构建产物的仓库地址。映射名称对应 Kustomize 中被替换的原镜像。',
+    ['image', 'image_name'],
+  ],
+  [
+    '集群与应用',
+    'Forgelet 通过 Flux 同步状态和应用副本判断发布结果。',
+    ['flux_namespace', 'kustomization', 'namespace', 'deployment', 'container'],
+  ],
+] as const
+const targetExamples: Partial<Record<keyof Target, string>> = {
+  name: '例如 api-production',
+  path: 'apps/api/kustomization.yaml',
+  source_repository: 'owner/api',
+  repository: 'owner/gitops',
+  installation_id: 'GitHub App 安装编号',
+  image: 'registry.example.com/owner/api',
+  image_name: 'Kustomize images 中的 name',
+  deployment: '例如 api',
+  kustomization: '例如 apps',
+  namespace: '例如 production',
+  workload_path: 'apps/api/deployment.yaml',
+  git_url: 'https://github.com/owner/gitops',
+}
 const targetDefaults: Partial<Record<keyof Target, string>> = {
   source_ref: 'refs/heads/main',
   branch: 'main',
-  path: 'apps/demo/kustomization.yaml',
+
   flux_namespace: 'flux-system',
   container: 'app',
 }
@@ -596,7 +574,7 @@ function Inspect({ repo, close }: { repo: string; close: () => void }) {
         }}
       >
         <div className="dialog-body form-stack">
-          <p>{repo}：使用配置的 App installation 读取固定提交，验证访问权限。</p>
+          <p>{repo}：使用 GitHub App 读取指定提交，验证仓库访问权限。</p>
           <label>
             Commit SHA
             <input
@@ -608,7 +586,7 @@ function Inspect({ repo, close }: { repo: string; close: () => void }) {
           </label>
           {files && (
             <div role="status">
-              接入检查通过，发现 {files.length} 个 workflow。
+              接入检查通过，发现 {files.length} 个工作流。
               {files.map((f) => (
                 <div key={f.path}>
                   <code>{f.path}</code>
@@ -637,11 +615,12 @@ function Dispatch({
   close: () => void
 }) {
   const navigate = useNavigate()
+  const [event, setEvent] = useState('push')
   const [error, setError] = useState<unknown>()
   const [pending, setPending] = useState(false)
   return (
     <Dialog
-      title="运行 workflow"
+      title="运行工作流"
       onClose={() => {
         if (!pending) close()
       }}
@@ -658,10 +637,9 @@ function Dispatch({
               workflow.source ||
               (await api.inspect(workflow.repository, sha)).find((w) => w.path === workflow.path)
                 ?.source
-            if (!source) throw new Error('指定提交没有该 workflow')
-            const inputs: unknown = JSON.parse(String(data.get('inputs')))
-            if (!inputs || Array.isArray(inputs) || typeof inputs !== 'object')
-              throw new Error('Inputs 必须是 JSON 对象')
+            if (!source) throw new Error('指定提交没有该工作流')
+            const inputs =
+              event === 'workflow_dispatch' ? parseInputs(String(data.get('inputs'))) : undefined
             const r = await api.create({
               repository: workflow.repository,
               sha,
@@ -670,7 +648,7 @@ function Dispatch({
               workflow: source,
               installation_id: repository.installation_id,
               event_name: String(data.get('event')),
-              inputs: inputs as Record<string, unknown>,
+              inputs,
             })
             await queryClient.invalidateQueries({ queryKey: ['runs'] })
             await navigate({ to: '/runs/$runId', params: { runId: r.id } })
@@ -695,14 +673,14 @@ function Dispatch({
           </label>
           <label>
             事件
-            <select name="event">
-              <option value="push">push</option>
-              <option value="workflow_dispatch">workflow_dispatch</option>
+            <select name="event" value={event} onChange={(e) => setEvent(e.target.value)}>
+              <option value="push">分支推送 (push)</option>
+              <option value="workflow_dispatch">手动触发 (workflow_dispatch)</option>
             </select>
           </label>
-          <label>
-            Inputs JSON
-            <textarea name="inputs" defaultValue="{}" />
+          <label hidden={event !== 'workflow_dispatch'}>
+            运行参数 · Inputs JSON
+            <textarea name="inputs" disabled={event !== 'workflow_dispatch'} defaultValue="{}" />
           </label>
           {error != null && <ErrorPanel error={error} />}
         </div>

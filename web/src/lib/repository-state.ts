@@ -102,10 +102,8 @@ export function repositoryState(
   }
 }
 
-export const REPOSITORY_BATCH = 20
-
 // The picker always lists the account, with search and owner as filters.
-// Rendering is windowed so a large account can load more on scroll.
+// All search and filtering happens before slicing the selected page.
 export function repositoryList<T extends GitHubRepository>(
   repos: T[],
   search: string,

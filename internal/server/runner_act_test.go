@@ -191,3 +191,49 @@ jobs:
 		})
 	}
 }
+
+func TestActRunnerRestrictedEventsUseOriginalPod(t *testing.T) {
+	for _, tc := range []struct {
+		name, event, ref, label string
+		optedIn                 bool
+	}{
+		{"PR without opt-in", "pull_request", "refs/pull/18/merge", "ubuntu-latest", false},
+		{"PR with opt-in", "pull_request", "refs/pull/19/merge", "ubuntu-latest", true},
+		{"tag without opt-in", "push", "refs/tags/v0.1", "ubuntu-latest", false},
+		{"tag with opt-in", "push", "refs/tags/v0.2", "ubuntu-24.04", true},
+		{"branch without opt-in", "push", "refs/heads/main", "ubuntu-latest", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := externalHarnessWith(t, 1, func(h *harness) {
+				h.cfg.Profiles[tc.label] = kube.Profile{Image: "executor:act", Act: &kube.ActProfile{RunnerImage: "registry.test/tools@sha256:" + strings.Repeat("a", 64)}}
+				h.cfg.RunnerActImage = "registry.test/engine@sha256:" + strings.Repeat("b", 64)
+				h.cfg.RunnerRegistryConfig = t.TempDir()
+				h.cfg.RunnerFallbacks = map[string]string{tc.label: tc.label}
+				if tc.optedIn {
+					h.cfg.RunnerSecrets = []string{"me/repo"}
+				}
+			})
+			event := run.Event{Name: tc.event, Ref: tc.ref, Repository: "me/repo", InstallationID: 42, SHA: testSHA, DeliveryID: "event", Action: "opened", BaseRef: "main"}
+			source := "on: [push, pull_request]\njobs:\n  test:\n    runs-on: " + tc.label + "\n    steps: [{run: echo test}]\n"
+			item, err := h.server.createRun(t.Context(), event, ".github/workflows/ci.yml", []byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Even a device with the exact requested environment must not claim this job.
+			ready, err := json.Marshal(approvedRunnerContainers(h.cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			headers := map[string]string{"Authorization": "Bearer " + testMachineToken, "Content-Type": "application/json", run.RunnerLabelsHeader: run.WSL2RunnerLabel, run.RunnerContainersHeader: string(ready)}
+			if code, b := h.request("POST", "/runner/v1/poll", `{"attempt":"frja_`+strings.Repeat("c", 64)+`"}`, headers); code != 204 {
+				t.Fatalf("device poll: %d %s", code, b)
+			}
+			h.tick()
+			job := podScheduleRun(h, item.ID).Jobs[0]
+			p := job.Plan
+			if job.PodUID == "" || job.RunnerID != "" || job.Profile != tc.label || p.Kernel != "act" || p.External || p.RunnerContainer != nil || p.FallbackProfile != "" || p.Ref != tc.ref || p.EventName != tc.event {
+				t.Fatalf("expected original act Pod with unchanged event, got %+v", job)
+			}
+		})
+	}
+}

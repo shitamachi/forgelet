@@ -1,7 +1,7 @@
 # forgelet
 
 给自己的 **k3s homelab** 使用的轻量 CI/CD：仓库放在 GitHub 等托管服务，
-任务在自己的集群执行，逐步支持常用 GitHub Actions workflow。
+任务在自己的集群或已配对的桌面设备执行，逐步支持常用 GitHub Actions workflow。
 
 **当前状态：CI/CD 核心与 Web 工作台已实现；自动验证和实际环境接入分别记录在 [项目状态](docs/status.md)。**
 
@@ -14,7 +14,10 @@
 - 支持 shell、真实 Node 20/24、Composite、静态 matrix、并发组、加密 secrets、artifact/cache。
 - 按需 rootless BuildKit 构建并推送 digest；GitOps direct/PR 投递、Flux 健康确认和镜像回滚。
 - 可操作接入配置：仓库/installation、workflow 路径与 YAML、GitOps/Flux 目标；SQLite 持久化并即时生效。
-- Web 工作台：管理员/GitHub 登录、运行/needs/实时日志、手动运行/取消/重跑、产物、发布/回滚、仓库设置、磁盘与维护。
+- Web 工作台：管理员/GitHub 登录、运行与依赖、手动运行/取消/重跑、产物、发布与回滚、变量与密钥、磁盘与维护。
+- [查询历史与管理项目](docs/deployment.md#查询历史与管理项目) 支持跨页检索保留的运行和发布记录。从「仓库与工作流」管理接入和触发规则，从「发布管理」查看记录与目标。
+- [从异常任务定位日志](docs/deployment.md#查看步骤与日志) 支持按步骤查看、筛选错误与警告、从行号返回上下文、分享步骤链接与下载完整输出。
+- [Runner 调度预览与仓库策略](docs/deployment.md#web-管理-runner) 支持设备标签、按仓库限制密钥和执行环境，并按当前规则检查近期任务。
 - React/TypeScript 静态页面嵌入 Go 二进制，生产环境没有新增 Node 服务。
 - 先服务自己的真实仓库；不追求全平台、多租户或完整 Actions 兼容。
 

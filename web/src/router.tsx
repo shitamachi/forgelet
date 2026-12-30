@@ -1,3 +1,4 @@
+import { listSearch } from './lib/lists'
 import { lazy, Suspense } from 'react'
 import { createRootRoute, createRoute, createRouter, Link } from '@tanstack/react-router'
 import Layout from './components/layout'
@@ -41,6 +42,7 @@ const routes = [
     createRoute({
       getParentRoute: () => root,
       path: `/${section}`,
+      validateSearch: listSearch,
       component: () => (
         <Suspense fallback={<Loading />}>
           <Configuration section={section} />
@@ -60,11 +62,7 @@ const routes = [
   createRoute({
     getParentRoute: () => root,
     path: '/runs',
-    validateSearch: (s: Record<string, unknown>) => ({
-      q: typeof s.q === 'string' ? s.q : '',
-      state: typeof s.state === 'string' ? s.state : 'all',
-      repo: typeof s.repo === 'string' ? s.repo : 'all',
-    }),
+    validateSearch: listSearch,
     component: () => (
       <Suspense fallback={<Loading />}>
         <Runs />
@@ -83,8 +81,9 @@ const routes = [
   createRoute({
     getParentRoute: () => root,
     path: '/runs/$runId',
-    validateSearch: (s: Record<string, unknown>): { job?: string } => ({
+    validateSearch: (s: Record<string, unknown>): { job?: string; step?: string } => ({
       job: typeof s.job === 'string' ? s.job : undefined,
+      step: typeof s.step === 'string' ? s.step : undefined,
     }),
     component: () => (
       <Suspense fallback={<Loading />}>
@@ -95,6 +94,7 @@ const routes = [
   createRoute({
     getParentRoute: () => root,
     path: '/deployments',
+    validateSearch: listSearch,
     component: () => (
       <Suspense fallback={<Loading />}>
         <Deployments />
@@ -134,6 +134,9 @@ const routes = [
   createRoute({
     getParentRoute: () => root,
     path: '/system',
+    validateSearch: (s: Record<string, unknown>): { errors?: boolean } => ({
+      errors: s.errors === true || s.errors === 'true' ? true : undefined,
+    }),
     component: () => (
       <Suspense fallback={<Loading />}>
         <System />

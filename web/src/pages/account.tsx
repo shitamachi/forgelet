@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { GitBranch, LogOut } from 'lucide-react'
 import { api } from '../lib/api'
@@ -53,14 +54,16 @@ export default function Account() {
       />
       <div className="account-grid">
         <section className="panel account-panel">
-          <h2>管理员</h2>
-          <p>{session.data.user?.username}</p>
+          <h2>管理员密码</h2>
+          <p>当前账号　{session.data.user?.username}</p>
+          <p className="section-note">新密码长度为 16 至 72 位。保存后，其他设备需重新登录。</p>
           <form
             className="form-stack"
             onSubmit={async (e) => {
               e.preventDefault()
               const form = e.currentTarget
               const values = new FormData(form)
+              setNotice('')
               if (values.get('new') !== values.get('confirm')) {
                 setError(new Error('两次新密码不一致'))
                 return
@@ -119,19 +122,17 @@ export default function Account() {
           </form>
         </section>
         <section className="panel account-panel">
-          <h2>GitHub</h2>
+          <h2>GitHub 账号关联</h2>
           <p>
             {session.data.user?.github_login
               ? `已关联 @${session.data.user.github_login}`
               : '尚未关联 GitHub'}
           </p>
           <p className="section-note">
-            授权读取个人及组织仓库；启用仓库时，使用你的管理权限将仓库接入现有 GitHub App。CI
-            继续使用 App 的 webhook、仓库凭据和 Checks。
+            关联个人账号后可浏览有权访问的仓库。启用 CI 时还需要为 GitHub App 授予仓库访问权限。
           </p>
           <p className="section-note">
-            GitHub 会请求 read:user 和 repo 权限；repo
-            包含私有仓库及写操作。这里只关联当前管理员，不开放 GitHub 自助注册。
+            GitHub 将请求 read:user 和 repo 权限，包含私有仓库和写操作。仅关联当前管理员账号。
           </p>
           <button
             className="button button-primary"
@@ -150,9 +151,14 @@ export default function Account() {
             <GitBranch size={16} />
             {session.data.user?.github_id ? '重新授权 GitHub' : '连接 GitHub'}
           </button>
+          {session.data.user?.github_login && (
+            <Link to="/connections" className="button">
+              管理仓库接入
+            </Link>
+          )}
           {!session.data.github_enabled && (
             <p className="section-note">
-              请在服务端配置 GitHub OAuth App 的 Client ID 与 Secret 文件；回调地址为本工作台
+              请在服务端配置 GitHub OAuth App 的 Client ID 与 Secret 文件。回调地址为本工作台
               /api/auth/github/callback。
             </p>
           )}

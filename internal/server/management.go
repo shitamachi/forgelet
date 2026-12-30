@@ -18,10 +18,11 @@ import (
 )
 
 type RepositoryConfig struct {
-	Name           string `json:"name"`
-	RepositoryID   int64  `json:"repository_id,omitempty"`
-	InstallationID int64  `json:"installation_id"`
-	Enabled        bool   `json:"enabled"`
+	RunnerPolicy   *RunnerPolicy `json:"runner_policy,omitempty"`
+	Name           string        `json:"name"`
+	RepositoryID   int64         `json:"repository_id,omitempty"`
+	InstallationID int64         `json:"installation_id"`
+	Enabled        bool          `json:"enabled"`
 }
 type WorkflowConfig struct {
 	ImageGroups []string `json:"image_groups,omitempty"`
@@ -99,6 +100,9 @@ func (s *Server) validateManagement(m Management, requireRuntime bool) error {
 	repos := map[string]bool{}
 	seen := map[string]bool{}
 	for _, r := range m.Repositories {
+		if r.RunnerPolicy != nil && !r.RunnerPolicy.valid() {
+			return errors.New("invalid stored runner policy")
+		}
 		if !configuredRepository(r.Name) || r.RepositoryID < 0 || r.RepositoryID > 9007199254740991 || r.InstallationID < 0 || r.InstallationID > 9007199254740991 || repos[r.Name] {
 			return errors.New("invalid or duplicate repository")
 		}
@@ -180,23 +184,34 @@ func (s *Server) managementAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "configuration changed; reload before saving", http.StatusConflict)
 		return
 	}
-	old, err := s.store.Management(r.Context())
-	if err != nil {
+	if err := validatePolicyUpdate(current, next); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	if err := s.persistManagement(r.Context(), &next); err != nil {
 		serverError(w, err)
 		return
+	}
+	writeJSON(w, 200, next)
+}
+
+// persistManagement publishes an immutable snapshot after the SQLite CAS.
+// The caller holds tickMu and checked the management version.
+func (s *Server) persistManagement(ctx context.Context, next *Management) error {
+	old, err := s.store.Management(ctx)
+	if err != nil {
+		return fmt.Errorf("load previous management: %w", err)
 	}
 	next.Version++
 	body, err := json.Marshal(next)
 	if err != nil {
-		serverError(w, err)
-		return
+		return fmt.Errorf("encode management: %w", err)
 	}
-	if err = s.store.SaveManagement(r.Context(), old, body); err != nil {
-		serverError(w, err)
-		return
+	if err = s.store.SaveManagement(ctx, old, body); err != nil {
+		return fmt.Errorf("save management: %w", err)
 	}
-	s.managed.Store(&next)
-	writeJSON(w, 200, next)
+	s.managed.Store(next)
+	return nil
 }
 func (s *Server) target(name string) (delivery.Target, bool) {
 	for _, t := range s.management().Targets {

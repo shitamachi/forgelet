@@ -13,6 +13,68 @@ const mime = {
   '.css': 'text/css',
   '.woff2': 'font/woff2',
 }
+function history(items, params, deploy = false) {
+  if (!params.has('page')) return items.slice(0, 100)
+  const pick = (k) => params.get(k)
+  const until = pick('until') ?? new Date().toISOString()
+  const size = Number(pick('size') || 20)
+  const query = (pick('q') || '').toLowerCase()
+  const active = deploy
+    ? ['queued', 'preparing', 'awaiting_merge', 'delivered']
+    : ['queued', 'running']
+  const issues = deploy ? ['conflict', 'degraded'] : ['failure', 'timed_out', 'interrupted']
+  const scope = (r) => (deploy ? r.target.name : r.repository)
+  const rows = items.filter((r) => {
+    const age = Date.parse(until) - Date.parse(r.created_at)
+    if (age < 0 || (pick('days') && age > Number(pick('days')) * 86400000)) return false
+    const state = pick('state')
+    if (
+      state &&
+      state !== 'all' &&
+      !(state === 'active'
+        ? active.includes(r.state)
+        : state === 'issues'
+          ? issues.includes(r.state)
+          : state === r.state)
+    )
+      return false
+    if (
+      pick('repo') &&
+      pick('repo') !== 'all' &&
+      pick('repo') !== (deploy ? r.target.source_repository : r.repository)
+    )
+      return false
+    if (
+      (pick('run_id') && r.run_id !== pick('run_id')) ||
+      (pick('target') && scope(r) !== pick('target')) ||
+      (pick('workflow') && r.workflow_path !== pick('workflow'))
+    )
+      return false
+    const fields = deploy
+      ? [
+          r.run_id,
+          r.target.repository,
+          r.target.name,
+          r.target.namespace,
+          r.target.image,
+          r.target.deployment,
+          r.target.source_repository,
+          r.digest,
+          r.commit,
+        ]
+      : [r.repository, r.workflow_path, r.ref, r.sha, r.jobs?.[0]?.plan.workflow_name]
+    return [r.id, ...fields].join(' ').toLowerCase().includes(query)
+  })
+  const page = Math.min(Number(pick('page')), Math.max(1, Math.ceil(rows.length / size)))
+  return {
+    items: rows.slice((page - 1) * size, page * size),
+    total: rows.length,
+    page,
+    size,
+    until,
+    choices: [...new Set(items.map(scope))],
+  }
+}
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const path = decodeURIComponent(url.pathname)
@@ -232,7 +294,7 @@ const server = createServer(async (req, res) => {
         state.runs.unshift(run)
         return json(run, 201)
       }
-      return json(state.runs)
+      return json(history(state.runs, url.searchParams))
     }
     let match = path.match(/^\/api\/runs\/([^/]+)(?:\/(.*))?$/)
     if (match) {
@@ -284,7 +346,7 @@ const server = createServer(async (req, res) => {
         entries.filter((c) => c.seq > Number(url.searchParams.get('after') || 0)).slice(0, 256),
       )
     }
-    if (path === '/api/deployments') return json(state.deliveries)
+    if (path === '/api/deployments') return json(history(state.deliveries, url.searchParams, true))
     match = path.match(/^\/api\/deployments\/([^/]+)(\/rollback)?$/)
     if (match) {
       const delivery = state.deliveries.find((d) => d.id === match[1])

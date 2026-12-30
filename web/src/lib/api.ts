@@ -115,6 +115,23 @@ export const api = {
       body: JSON.stringify({ name }),
     }),
   rejectPairing: (id: string) => request(`/runner-pairings/${part(id)}`, { method: 'DELETE' }),
+  runnerRouting: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<import('./types').RunnerRouting>('/runner-routing?' + params.toString(), { signal }),
+  saveRunnerPolicy: (
+    version: number,
+    repository: string,
+    policy: import('./types').RunnerPolicy,
+    confirm_trust: boolean,
+  ) =>
+    request('/runner-policy', {
+      method: 'PUT',
+      body: JSON.stringify({ version, repository, policy, confirm_trust }),
+    }),
+  saveRunnerTags: (runner: Runner, tags: string[]) =>
+    request('/runners/' + part(runner.name) + '/tags', {
+      method: 'PUT',
+      body: JSON.stringify({ version: runner.tag_version, tags }),
+    }),
   pauseRunner: (name: string, paused: boolean) =>
     request(`/runners/${part(name)}/pause`, { method: 'PUT', body: JSON.stringify({ paused }) }),
   rotateRunner: (name: string) =>

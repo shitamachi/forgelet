@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight,
   Braces,
+  Copy,
+  Search,
   GitBranch,
   KeyRound,
   LoaderCircle,
@@ -33,17 +35,52 @@ export default function Repositories() {
     queryFn: ({ signal }) => api.secrets(repo, signal),
     enabled: Boolean(repo),
   })
+  const [term, setTerm] = useState('')
+  const includes = (key: string) => key.toLowerCase().includes(term.trim().toLowerCase())
+  const entries = Object.entries(variables.data ?? {}).filter(([key]) => includes(key))
+  const secretNames = (secrets.data?.names ?? []).filter(includes)
   const [editing, setEditing] = useState<Setting | null>(null)
   const [removing, setRemoving] = useState<Setting | null>(null)
   const toast = useToast()
+  function reference(kind: string, name: string) {
+    const text = '${{ ' + kind + '.' + name + ' }}'
+    return (
+      <button
+        className="icon-button"
+        aria-label={'复制引用 ' + name}
+        title={'复制 ' + text}
+        onClick={() => {
+          if (!navigator.clipboard) return toast('请手动复制 ' + text)
+          void navigator.clipboard.writeText(text).then(
+            () => toast('已复制工作流引用'),
+            () => toast('请手动复制 ' + text),
+          )
+        }}
+      >
+        <Copy size={14} />
+      </button>
+    )
+  }
   if (config.isPending) return <Loading />
   if (config.isError) return <ErrorPanel error={config.error} retry={() => void config.refetch()} />
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['settings', repo] })
   return (
     <>
-      <PageHeader title="仓库设置" description="管理 workflow 使用的变量与加密 secrets。" />
+      <PageHeader
+        title="变量与密钥"
+        description="先选择仓库。普通参数使用变量，令牌和密码请存为加密密钥。"
+      />
       {!repo ? (
-        <Empty title="尚未配置仓库">在控制面配置中添加可信仓库后，即可管理其运行设置。</Empty>
+        <Empty
+          title="尚未接入仓库"
+          action={
+            <Link className="button" to="/connections">
+              接入仓库
+            </Link>
+          }
+        >
+          接入仓库后即可管理工作流使用的变量和密钥。
+        </Empty>
       ) : (
         <>
           <div className="repository-picker">
@@ -55,6 +92,7 @@ export default function Repositories() {
               id="repository"
               value={repo}
               onChange={(e) => {
+                setTerm('')
                 setEditing(null)
                 setRemoving(null)
                 void navigate({ search: { repo: e.target.value } })
@@ -64,6 +102,16 @@ export default function Repositories() {
                 <option key={r}>{r}</option>
               ))}
             </select>
+            <label className="search-field settings-search">
+              <Search size={15} />
+              <input
+                type="search"
+                aria-label="搜索变量或密钥名称"
+                placeholder="按名称搜索变量或密钥"
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+              />
+            </label>
             <a
               href={`https://github.com/${repo}`}
               target="_blank"
@@ -89,13 +137,13 @@ export default function Repositories() {
               </button>
             </div>
             <p className="section-note">
-              明文值，运行创建时保存快照。Workflow 通过 vars.NAME 引用。
+              变量以明文保存。新运行使用创建时的变量值。在工作流中通过 <code>vars.NAME</code> 引用。
             </p>
             {variables.isPending ? (
               <Loading />
             ) : variables.isError ? (
               <ErrorPanel error={variables.error} retry={() => void variables.refetch()} />
-            ) : Object.keys(variables.data).length ? (
+            ) : entries.length ? (
               <div className="table-scroll">
                 <table>
                   <thead>
@@ -108,10 +156,11 @@ export default function Repositories() {
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.entries(variables.data).map(([name, value]) => (
+                    {entries.map(([name, value]) => (
                       <tr key={name}>
                         <td>
                           <code>{name}</code>
+                          {reference('vars', name)}
                         </td>
                         <td>
                           <span className="setting-value">{value}</span>
@@ -141,6 +190,8 @@ export default function Repositories() {
                   </tbody>
                 </table>
               </div>
+            ) : term ? (
+              <Empty title="没有匹配的变量" />
             ) : (
               <Empty title="还没有变量">可添加构建参数、环境名称等非敏感值。</Empty>
             )}
@@ -149,7 +200,7 @@ export default function Repositories() {
             <div className="section-header">
               <h2>
                 <KeyRound size={18} />
-                Secrets
+                密钥
               </h2>
               <button
                 className="button button-small"
@@ -157,20 +208,22 @@ export default function Repositories() {
                 onClick={() => setEditing({ kind: 'secrets', name: '', value: '' })}
               >
                 <Plus size={15} />
-                新增 secret
+                新增密钥
               </button>
             </div>
-            <p className="section-note">加密保存，仅执行任务时下发。已保存的值不会返回到浏览器。</p>
+            <p className="section-note">
+              使用 <code>secrets.NAME</code> 引用。密钥加密保存，保存后只能替换，不能查看原值。
+            </p>
             {!config.data.features.secrets && (
               <div className="alert alert-warning">
-                <p>控制面尚未配置加密密钥，暂时无法保存 secret。</p>
+                <p>控制面尚未配置加密密钥，暂时无法保存密钥。</p>
               </div>
             )}
             {secrets.isPending ? (
               <Loading />
             ) : secrets.isError ? (
               <ErrorPanel error={secrets.error} retry={() => void secrets.refetch()} />
-            ) : secrets.data.names.length ? (
+            ) : secretNames.length ? (
               <div className="table-scroll">
                 <table>
                   <thead>
@@ -183,10 +236,11 @@ export default function Repositories() {
                     </tr>
                   </thead>
                   <tbody>
-                    {secrets.data.names.map((name) => (
+                    {secretNames.map((name) => (
                       <tr key={name}>
                         <td>
                           <code>{name}</code>
+                          {reference('secrets', name)}
                         </td>
                         <td className="muted">已加密</td>
                         <td>
@@ -202,7 +256,7 @@ export default function Repositories() {
                             </button>
                             <button
                               className="icon-button danger-text"
-                              aria-label={`删除 secret ${name}`}
+                              aria-label={`删除密钥 ${name}`}
                               onClick={() => setRemoving({ kind: 'secrets', name, value: '' })}
                             >
                               <Trash2 size={15} />
@@ -214,8 +268,10 @@ export default function Repositories() {
                   </tbody>
                 </table>
               </div>
+            ) : term ? (
+              <Empty title="没有匹配的密钥" />
             ) : (
-              <Empty title="还没有 secrets">可添加镜像仓库或外部服务所需的凭证。</Empty>
+              <Empty title="还没有密钥">可添加镜像仓库或外部服务所需的凭证。</Empty>
             )}
           </section>
           {editing && (
@@ -227,7 +283,7 @@ export default function Repositories() {
               onSaved={async () => {
                 await refresh()
                 setEditing(null)
-                toast('仓库设置已保存')
+                toast(editing.kind === 'vars' ? '变量已保存' : '密钥已保存')
               }}
             />
           )}
@@ -239,12 +295,15 @@ export default function Repositories() {
               onConfirm={async () => {
                 await api.deleteSetting(repo, removing.kind, removing.name)
                 await refresh()
-                toast('仓库设置已删除')
+                toast(removing.kind === 'vars' ? '变量已删除' : '密钥已删除')
               }}
             >
               <p>
-                后续任务将无法读取这个{removing.kind === 'secrets' ? ' secret' : '变量'}。请确认相关
-                workflow 已完成调整。
+                所属仓库　<strong>{repo}</strong>
+              </p>
+              <p>
+                后续任务将无法读取这个{removing.kind === 'secrets' ? '密钥' : '变量'}。请确认相关
+                工作流已完成调整。
               </p>
             </Confirm>
           )}
@@ -282,13 +341,16 @@ function SettingEditor({
   }
   return (
     <Dialog
-      title={`${setting.editing ? '编辑' : '新增'}${setting.kind === 'vars' ? '变量' : ' secret'}`}
+      title={`${setting.editing ? '编辑' : '新增'}${setting.kind === 'vars' ? '变量' : '密钥'}`}
       onClose={() => {
         if (!pending) onClose()
       }}
     >
       <form onSubmit={(e) => void submit(e)}>
         <div className="dialog-body form-stack">
+          <p>
+            所属仓库　<strong>{repo}</strong>
+          </p>
           <label>
             名称
             <input
@@ -303,11 +365,11 @@ function SettingEditor({
             />
           </label>
           <label>
-            {setting.kind === 'secrets' ? '新的 secret 值' : '值'}
+            {setting.kind === 'secrets' ? '新密钥值' : '值'}
             {setting.kind === 'secrets' ? (
               <textarea
                 name="value"
-                aria-label="新的 secret 值"
+                aria-label="新密钥值"
                 required
                 rows={4}
                 autoComplete="off"

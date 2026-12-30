@@ -5,7 +5,7 @@ export const branch = (ref: string) => ref.replace(/^refs\/(heads|tags)\//, '')
 export const workflowName = (run: Run) =>
   run.jobs?.find((j) => j.plan.workflow_name)?.plan.workflow_name ||
   run.workflow_path.split('/').pop() ||
-  'Workflow'
+  '工作流'
 export function bytes(value?: number): string {
   if (value === undefined || !Number.isFinite(value)) return '待检测'
   if (value < 1024) return `${value} B`
@@ -36,7 +36,13 @@ export function filterRuns(runs: Run[], search: string, state: string, repositor
   const text = search.trim().toLocaleLowerCase()
   return runs.filter(
     (r) =>
-      (!state || state === 'all' || r.state === state) &&
+      (!state ||
+        state === 'all' ||
+        (state === 'active'
+          ? isActive(r.state)
+          : state === 'issues'
+            ? ['failure', 'timed_out', 'interrupted'].includes(r.state)
+            : r.state === state)) &&
       (!repository || repository === 'all' || r.repository === repository) &&
       (!text ||
         [r.id, r.repository, r.sha, branch(r.ref), workflowName(r)].some((v) =>
@@ -110,4 +116,16 @@ export function logText(chunks: LogChunk[]): string {
     .join('')
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+}
+
+export function parseInputs(text: string): Record<string, unknown> {
+  let value: unknown
+  try {
+    value = JSON.parse(text.trim() || '{}')
+  } catch {
+    throw new Error('运行参数格式无效，请使用 JSON 对象，属性名和字符串要用双引号。')
+  }
+  if (!value || Array.isArray(value) || typeof value !== 'object')
+    throw new Error('Inputs 必须是 JSON 对象。')
+  return value as Record<string, unknown>
 }

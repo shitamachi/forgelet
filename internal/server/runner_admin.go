@@ -17,10 +17,11 @@ import (
 	"github.com/shitamachi/forgelet/internal/run"
 )
 
-// A nil policy stores an operator override for a YAML registration.
+// Administrative tags are separate from device-reported capabilities.
 type runnerRegistration struct {
-	Digest string `json:"digest,omitempty"`
-	Paused bool   `json:"paused,omitempty"`
+	Tags   []string `json:"tags,omitempty"`
+	Digest string   `json:"digest,omitempty"`
+	Paused bool     `json:"paused,omitempty"`
 	// Info, Labels and LastSeen are the device's last report, kept so an
 	// offline device still shows what and when it was.
 	Info     *run.RunnerInfo `json:"info,omitempty"`
@@ -29,6 +30,8 @@ type runnerRegistration struct {
 }
 
 type runnerView struct {
+	Tags            []string        `json:"tags,omitempty"`
+	TagVersion      string          `json:"tag_version"`
 	Name            string          `json:"name"`
 	Status          string          `json:"status"`
 	Paused          bool            `json:"paused"`
@@ -67,7 +70,7 @@ func (s *Server) loadRunners(ctx context.Context) error {
 		return fmt.Errorf("decode runner registrations: %w", err)
 	}
 	for name, entry := range s.runners {
-		if !runnerName.MatchString(name) || entry.Digest == "" {
+		if !runnerName.MatchString(name) || entry.Digest == "" || !validSelectors(entry.Tags) {
 			return fmt.Errorf("invalid runner registration %q", name)
 		}
 		if _, err := hex.DecodeString(entry.Digest); err != nil {
@@ -219,7 +222,7 @@ func (s *Server) listRunners(w http.ResponseWriter, r *http.Request) {
 		if len(labels) == 0 {
 			labels = s.runners[name].Labels
 		}
-		view := runnerView{Name: name,
+		view := runnerView{Name: name, Tags: s.runners[name].Tags, TagVersion: s.runners[name].tagVersion(),
 			LastSeen: lastSeen, Paused: s.runners[name].Paused, Status: "offline",
 			Labels: labels, Info: s.runnerInfoView(name)}
 		if job := jobs[name]; job.ID != "" {

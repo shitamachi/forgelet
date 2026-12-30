@@ -53,6 +53,8 @@ type Store interface {
 	Events(context.Context) ([]run.Event, error)
 	FinishEvent(context.Context, string, string) error
 	CreateRun(context.Context, run.Run, []run.Plan) (bool, error)
+	RunHistory(context.Context, storage.HistoryFilter) (storage.HistoryPage[run.Run], error)
+	DeploymentHistory(context.Context, storage.HistoryFilter) (storage.HistoryPage[delivery.Record], error)
 	ListRunSummaries(context.Context) ([]run.Run, error)
 	ListRuns(context.Context) ([]run.Run, error)
 	GetRun(context.Context, string) (run.Run, error)
@@ -330,6 +332,9 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/api/management", s.managementAPI)
 		r.Put("/api/management", s.managementAPI)
 		r.Get("/api/runners", s.listRunners)
+		r.Get("/api/runner-routing", s.runnerRouting)
+		r.Put("/api/runner-policy", s.setRunnerPolicy)
+		r.Put("/api/runners/{runnerID}/tags", s.setRunnerTags)
 		r.Get("/api/runner-pairings", s.listPairings)
 		r.Post("/api/runner-pairings/{pairingID}/approve", s.approvePairing)
 		r.Delete("/api/runner-pairings/{pairingID}", s.rejectPairing)
@@ -344,10 +349,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/api/events/{deliveryID}/retry", func(w http.ResponseWriter, r *http.Request) {
 			respond(w, map[string]bool{"retried": true}, s.store.RetryFailedEvent(r.Context(), chi.URLParam(r, "deliveryID")))
 		})
-		r.Get("/api/runs", func(w http.ResponseWriter, r *http.Request) {
-			items, err := s.store.ListRunSummaries(r.Context())
-			respond(w, items, err)
-		})
+		r.Get("/api/runs", s.listRuns)
 		r.Get("/api/events", func(w http.ResponseWriter, r *http.Request) {
 			items, err := s.store.Events(r.Context())
 			for i := range items {
@@ -908,6 +910,10 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
+	if !s.runnerStillAllowed(job) {
+		http.Error(w, "runner policy revoked", http.StatusForbidden)
+		return
+	}
 	p, err := s.store.Claim(r.Context(), job.ID, who.id)
 	p.ProgressVersion = 1
 	respond(w, p, err)
@@ -939,6 +945,10 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if !s.runnerStillAllowed(job) {
+		http.Error(w, "runner policy revoked", http.StatusForbidden)
+		return
+	}
 	secrets, secretErr := s.runtimeSecrets(r.Context(), job.Plan)
 	if secretErr != nil {
 		http.Error(w, "job secrets unavailable", http.StatusServiceUnavailable)
@@ -960,10 +970,6 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 	}
 	response := map[string]any{"secrets": secrets}
 	if job.Plan.External && job.Plan.RunnerContainer != nil && job.Plan.RunnerContainer.Kernel == "act" {
-		if !s.runnerSecretsAllowed(job.Plan.Repository) {
-			http.Error(w, "act runner authorization revoked", http.StatusForbidden)
-			return
-		}
 		data, readErr := os.ReadFile(filepath.Join(s.cfg.RunnerRegistryConfig, "config.json"))
 		if readErr != nil || len(data) > 64<<10 || !json.Valid(data) {
 			http.Error(w, "runner registry credentials unavailable", http.StatusServiceUnavailable)
@@ -985,6 +991,10 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 			"repository", item.Repository, "secrets", len(secrets))
 	}
 	if !needed {
+		if !s.runnerStillAllowed(job) {
+			http.Error(w, "runner policy revoked", http.StatusForbidden)
+			return
+		}
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
@@ -1029,6 +1039,10 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response["clone_token"] = token
+	if !s.runnerStillAllowed(job) {
+		http.Error(w, "runner policy revoked", http.StatusForbidden)
+		return
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 func (s *Server) appendLog(w http.ResponseWriter, r *http.Request) {

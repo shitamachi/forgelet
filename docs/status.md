@@ -1611,6 +1611,18 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **产物**。`dist/Forgelet Runner.exe` 89.7 MB，SHA256 `9a2566496795134138a7119c729a9331338d42dcca8f358af319d8cd0ba18e74`，设备自报版本 `v0.0.0-20261115113440-7f361f403a1b`（不带 `+dirty`）。
 - **过程说明**。为让任务先落在 Windows，临时暂停了 Mac 设备并在结束后恢复（`paused=false`）；测试后 WSL 内无残留沙箱容器，磁盘 98 GB 可用。
 
+### 最终完整链成功：Mac测试/构建 → Zot → Flux → 实际服务
+
+- **完成结果**。run `b17eb0aca7007c29349aae80` 所有job为success；来源仍为main固定 `340ca424f938705dd0ec63e9c9e8ff1882627004`。60分钟budget覆盖原全部步骤（Go单包测试仍为原15m）；本地业务workflow仅20→60单行变化，未自动提交/推送，本次运行通过显式bundle应用该变化。
+- **实际设备**。reliability `dd0b547d20e905f8813a8a31` 和build-push `c51a0b934cbe7bd94c6cba51` 均由正式 `.app` 设备 `guodemac-mini-lan` 领取，两个job均无Pod UID。前者09:37:55Z claim、09:48:06Z结束；后者09:48:14Z claim、10:06:22Z结束，连续交接实测通过。缓存命中后static34.44s、unit/race52.25s、真实PG18 359.92s；完整CI成功，Codecov缺token的非门禁上传仍未成功（按原fail_ci_if_error:false处理），并未声称覆盖率已上传。
+- **镜像实物**。`zot.k.mygo.rocks/forgelet/apps/steam-task@sha256:0c81ec98693aa785583f64299392b682ddf590d54f587dd62c02db392c3f46b5`。通过只读账号读取registry manifest/config核对revision340ca424与linux/amd64；index仅一个可运行amd64 manifest `sha256:4d18dc04a73abe6d38beae47a515424af33b95d2b8d10f33d8dfd54ccdfe5eaf`，另一个描述符是attestation，不是arm64镜像。
+- **真实发布**。native Deploy job `8df4ed74e06c880dcfdc7252` 成功，delivery `36de3c77b17008f11fe14d17caa6c093` 已为deployed。GitOps/observed revision均为 `08f9a44fa5516ce30be646e8042fec4077e6b8a1`，Flux Ready/Healthy True；10:07:46Z确认部署，从run创建至deployed1796s（约30分钟）。补齐了旧RBAC role forgelet-tasks-observe 的当前Controller/Worker只读get名称；未授予Secret或集群管理权限。
+- **实际服务**。Controller `steam-tasks-controller-d947d85b8-zcvmr` 在node1，Worker `steam-tasks-worker-7d47b96df7-jkslw` 在node1、`steam-tasks-worker-7d47b96df7-6587k` 在node3，均真实linux/amd64节点、同新digest、Ready、重启0；3个/ready均返回ready。18:08 CST两个新Worker累计ACK2811+3334，发布error均0，Engine与Lake Writer保持原Pod。后续短时复核另附，不能只用Ready代替业务增量。
+- **日常与回滚**。保留应用开启，main push触发原image.yml→reusable reliability→Mac build-push→native GitOps投递→Flux。需把本地60分钟workflow修改随下一提交推送，远端文件目前仍20。回滚入口为上述deployment的rollback API/UI，previous_digest为同内容Zot baseline `sha256:e61f2a99fd307acb0504208e6d5d8857ab36a3009bc507cecc41d8c15b32c830`（rollback-e61f2a99-20261115），映射同时覆盖Controller/Worker；本轮未额外重启健康服务演练回滚。
+- **验证与证据**。交接修复的完整make verify已通过（Go1.27.4/race、lint、42 Web单测、18浏览器）；本轮未重跑完整Testcontainers套件，真实集群/正式Mac链如上。报告JSON、完整脱敏日志、OCI实物、GitOps渲染与角色、备份及前后指标在 `/Volumes/Dev/forgelet-proofs/mac-runner-20261115/timeout-60`。Windows完整act未验收、WSLC保留。
+
+发布后短时复核：两个新Worker的ACK由2811/3334增至20895/21451，合计42346（新增36201），publish error均0；三个新Pod仍Ready且重启0。Lake Writer最后commit距取样约3.9秒，DLQ总数75→75未增长。正式桌面显示image/build-push@340ca424“任务通过”，本机状态空闲，设备保持在线。原任务沙箱已清理。
+
 ## 2026-11-16：Windows WSL2 完整测试、构建与 Zot 镜像发布
 
 - **计划与输入**。owner 要求继续验证测试→构建→发布。固定 `shitamachi/steam-tasks@340ca424f938705dd0ec63e9c9e8ff1882627004`，通过管理 API 提交原 `.github/workflows/image.yml`，由其以 `postgres: true` 调用原 reliability。沿用此前 owner 已授权的 `timeout-minutes: 20→60` 验收 bundle，原步骤、断言及 Go 测试 `-timeout=15m` 保留，未修改或推送业务源码。root/reliability 原文 SHA256 分别为 `cd10a64e1a2ce0814ccbcdd19a5ea8307b8be86f2db873e7d5af0ddfac8319c2`、`3c7e243d45707cd151c31a64012c55d2c8b43afec0326103e20719aab2170efe`。
@@ -1675,3 +1687,67 @@ run d9645a85 的 Mac reliability 全部测试门禁成功：static 331.42s、uni
 - **Tasks现场验收**。新delivery `51b3948f81aae16d757dce2625c62aac` 已deployed，GitOps及observed revision为 `00a2f338510a0366cdb455120084e790b36e34a0`。该提交只有 `apps/steam-tasks/split/workloads.json` 的controller.image一行变化；JSON语义比对确认其他所有字段一致。Controller为Zot `60df534337dbc6ca8df98f52f0b3aafc8afb55056b3071103a6201ad9b001cb3`（来源a34afa56），1/1 Ready；Worker仍为原registry的 `547134872449b5bfa2400284bda376db9d35c7fa8fca402324de86a0216aa237`，完整Pod template未变且2/2 Ready。上一版controller `95fd2bae…`已等digest保存在Zot供回滚，未为演练额外重启健康业务。
 - **线上观察**。01:08:27–01:13:27 CST连续300.233秒、每30秒共11次采样：待处理发布始终0，两个新delivery始终deployed且无error，控制面同一Pod且重启0；Admin、Tasks、ETL、Login的Flux均Ready并应用当前GitOps revision。ETL实际保持0副本，observation.scaled_to_zero=true且已deployed；Login始终deployed。01:06与01:13的三个Tasks Pod `/ready` 均成功；两个原Worker的publish ACK分别新增27,640与27,683（合计55,323），历史error计数均未增长，不能把累计错误表述为0。该观察窗口控制面日志为空，没有新增映射错误或其他错误。
 - **证据与范围**。构建提交/二进制/OCI配置、备份回执、配置前后快照、GitOps语义对比、make verify与Testcontainers日志、11次观察和业务指标保存在本机私有 `/Volumes/Dev/forgelet-proofs/release-fix-20261118`。本轮完成控制面及两目标恢复，没有推送forgelet源码分支；既有未提交文档内容仍留在工作区。
+
+## 2026-11-19 Mac Runner release 安装
+
+- 已将远端 `fix/runner-versioned-profile-labels` 的两个提交合入本地 `fix/delivery-reconciliation`，构建提交为 `ae7275f`。Mac 直接使用上游的共享本地时间模块和锁定的 `chrono`，合并时保留 ARM64 机器按 `runtime.GOARCH` 查找测试内核的修正。合并前的四份未提交文档修改均已恢复并逐行核对。
+- 在 Apple Silicon 上执行 `make runner-macos` 和锁定依赖的 `cargo test --release`，10 项 Mac 测试通过。`go test -race -count=1 ./cmd/runner ./internal/runner ./internal/run ./internal/server` 通过。两个内置 Linux ARM64 二进制均在 OrbStack 的无网络容器中启动并正确处理缺少输入的情况。
+- 已安装 `/Applications/Forgelet Runner.app`（0.5.0 build 7），仓库 `bin` 保留同一 release。本机 `codesign --verify --strict --deep` 通过，三个 Go 二进制均对应干净的 `ae7275f`。从安装路径打开应用后，「状态」显示 `2026-11-19 23:29:51 +08:00  已暂停`。已核对现有设置和配对凭据的文件摘要。
+- 原签名应用保存在 `/Volumes/Dev/forgelet-proofs/mac-runner-20261119/previous-install`，同级保留构建、测试、安装和窗口核验记录。本次实机验收覆盖本机窗口与 OrbStack 启动。
+
+## 2026-12-29 至 12-30（北京时间）线上排查与 act 事件分流
+
+- **只读现场**。12-29 23:53 至 12-30 00:04，控制面 `forgelet-595d957779-544fc`（镜像 `4b59cb61…`）1/1、重启 0，健康检查 200，磁盘准入开放。管理配置 v38，13 个启用仓库的 GitHub App 授权均正常。Windows `windows-wslc-01` 持续轮询、未暂停，实际为 WSL2，报告 `linux-amd64-wsl2`、`ubuntu-latest`、`ubuntu-24.04`。Mac 离线。全局并发 2、优先设备。完整 act 自映射只对 steam-tasks、steam-cm、forgelet-e2e-app 三个仓库开放。Tasks 和 CM 发布凭据名称已登记，未读取密钥值。
+- **历史样本**。最近 100 条 run（12-01 至 12-29）有 79 failure、18 interrupted、3 success。107 个已分配的执行 job 全有 Pod UID，40 次因 CPU 或内存不足在 5 分钟内未调度，含在上层聚合为 failure 的 reusable 子任务。此样本不能还原各次调度时 Windows 是否就绪。另查 100 条事件，Lake 18 个、Tasks 3 个 PR 事件及 Admin 1 个标签推送在创建运行前被设备事件限制拒绝。现存 6 条 deployed，2 条 steam-api 历史 conflict，GitOps 使用 registry.shitamchi.com，登记目标为 Zot，线上 API 两副本就绪，未强制覆盖当前镜像。
+- **代码**。act 自映射保留原 Pod profile。同仓库 PR 和标签推送不进入桌面调度，继续普通 Pod 校验。显式设备标签依旧限制分支来源。没有新增权限、配置项或持久化字段。修正操作文档中 Windows 完整 act 尚不可用的旧描述。
+- **本地自动验证**。新增 HTTP 轮询和 SQLite 回归在旧代码复现四个事件拒绝，修复后五种场景通过。定向 race 与 `GOFLAGS=-p=2 make verify` 通过，含构建、Go race、lint、generate、42 项 Web 单测和 20 项浏览器测试。现网 YAML 静态装配通过。用本地 Go overlay 读取实际路由配置，针对 Tasks 2f249c7、CM b821e97、Lake 4beac31 的工作流做八种编译、准入与模拟 WSL2 轮询检查，只有 Tasks main/develop 与 CM master 的分支样例领到任务。该模拟未在真实 Windows 执行业务。
+- **业务定位**。所查日志中 19 次 Lake pytest 在导入 DuckDB 2.0.0 时 SIGILL，Prometheus 的历史 Pod 记录均对应 node3。该节点此前核实无 AVX。用 4beac31 的 uv.lock 校验 Linux x86_64 CPython 3.12 wheel，离线 QEMU Haswell 导入成功，仅移除 AVX2 即退出 132。node2 当次可分配内存扣除 requests 仅余约 2.5 GiB，低于 ubuntu-latest 所需 4224 MiB。受信分支若改用桌面仍需单独授权并验证实际 CPU，PR 需要兼容且有容量的集群节点。
+- **隔离补丁**。Tasks 最近四次可读的单测失败缺少 `ingest.WorkerPublisher`。在 2f249c7 的独立副本中复现并只为 Fx 测试提供依赖，`go test -race -count=1 ./internal/app/modules` 通过。CM b821e97 只调整一行注释缩进，`cargo +1.97.0 fmt --all -- --check` 通过。两个补丁均通过各仓库 `git apply --check`，未修改业务工作区，未验证完整业务 CI 或 CD。私有证据与补丁位于 `/Volumes/Dev/forgelet-proofs/runner-check-20261229`。
+- **临时 k3s**。Docker Hub 直连返回 EOF，改用镜像缓存和临时 Go overlay 替换 Testcontainers 构建上下文，用本地交叉构建的四个 Linux ARM64 程序与 Node 24 组装测试镜像。原安装及断言不变。签名 push / 同仓库 PR 合并 SHA、桌面共享容量与控制面重启两项测试通过（286.187 秒）。未执行完整 `make test-integration`，上述 PR 测试未覆盖生产 act 自映射。
+- **线上控制面**。本次获准操作实际集群，00:09 在队列空闲时备份 SQLite（quick_check 正常）、ConfigMap、Deployment 和管理配置。仅替换控制面镜像，在原镜像上更新由 `ae7275f` 加工作区修复构建的 linux/amd64 server，固定到 `zot.k.mygo.rocks/forgelet/server@sha256:b83db5de788d4e1d7f4a23459d8c9b9c38758bd99fdd0b93be633a916e54d953`。核对运行中文件摘要、健康与 13 个仓库授权。未提交或推送源码，未给 Lake 扩大设备授权，未重放历史事件或发布业务镜像。
+- **线上验证**。在已授权的 forgelet-e2e-app 使用固定 SHA 与无发布、无密钥引用的手动工作流。`windows-wslc-01` 实际完成 `linux-amd64-wsl2`（`c3ca6832295fed7832d12183`）、`ubuntu-latest`（`a5db5f28f9f89c8755573f67`）与 `ubuntu-24.04`（`dcd196ddfd428e2235fe6999`），均为 Linux x86_64、有 AVX2，Docker 分别为 29.10.1、28.5.1、28.5.1。首次切换至 24.04 时 `c34cb9d4c964319483cbe57c` 回落到 Pod，因资源不足 Pending，已主动取消该测试。复测等待下一次空闲轮询后由设备领取。模拟标签 push `8faa3a02e4a99ec93be15fd3` 直接在 node3 Pod 执行成功，实测无 AVX2。node2 现场支持 AVX2，但当时还需腾出约 1.64 GiB 的内存请求额度。未创建真实标签或 PR。00:14:49 复查控制面 1/1、零重启、健康 200、管理配置不变、无活动任务。启动后一次协调超时已恢复。
+
+## 2026-12-30（北京时间）Runner 接单范围与授权管理
+
+- **实施**。Runners 新增设备管理标签、仓库授权编辑、按事件与权限预览、近期任务实际位置及当前判断。设备上报与管理员标签分别保存。仓库默认沿用 `runner_secrets`，可恢复默认、限制到集群、只允许无仓库密钥任务或确认授权密钥。执行环境任选其一，管理标签须全部具备。没有新增运行服务、依赖、工作流语法或 SQLite schema。专用管理接口检查版本，控制面在发放、续租及凭据请求时复查，Pod 预约和多设备让出也考虑标签。
+- **自动测试**。新增 HTTP、SQLite 与浏览器测试。定向 race 通过。第一次 make verify 在 lint 报 7 处 HTTP 状态常量，修正后 `GOFLAGS=-p=2 make verify` 成功，含构建、race 单测及进程内集成、lint 0 项、generate、Web 42 项、Chromium 21 项（44.8 秒）。另检查了宽屏与 390px 手机布局。
+- **临时 k3s**。复用上一轮镜像缓存和仅替换构建上下文的 Go overlay。第一次临时镜像的程序权限为 0700，非 root 容器未能启动，已终止该次无效测试。将镜像内的二进制调整为 0755 后，设备共享容量、管理标签、管理规则、控制面重启和未匹配时的真实 Pod 回退通过，最终版本 86.960 秒。未运行完整 make test-integration。
+- **业务模拟**。用实际部署配置和 Tasks、CM、Lake 的固定版本工作流在隔离 SQLite 中编译和模拟 WSL2 轮询，11 个场景通过（3.407 秒）。仅在本地给 Lake 模拟 limited、ubuntu-latest、windows-lab 和 avx2 两个管理标签，全部命中时分支任务可领取，缺标签或 PR 留给 Pod。未在业务环境执行这些模拟配置。管理标签不能代替 Pod 节点选择或 CPU 能力检测。
+- **文档**。README、overview、architecture、compatibility、deployment、plan 与本机 `~/.agents/skills/forgelet` 的 SKILL.md 和三份参考文档已更新。技能头部 YAML 已解析，恢复与降级时要核对旧版不识别新规则带来的权限变化。
+- **补充临时 k3s 验证**。在同一版本上另跑签名 push、同仓库 PR 合并 SHA 与执行 Pod 跨控制面重启连续日志测试。两个子测试通过（121.009 秒），验证 UID 保留、日志不丢不重与脱敏。临时集群已清理。
+- **线上部署**。本次获准在测试通过后上线并保留现有权限。00:29 预检查发现新业务 Pod，未切换镜像。00:38:03 确认队列和设备空闲后再次备份 SQLite（`backup-b0c5895cf2c0a62af61c5fa788ec85e4.db`，quick_check 正常，schema 8）。仅将 Deployment 的 server 镜像由 `b83db5de…` 更新到 `zot.k.mygo.rocks/forgelet/server@sha256:5debd27540ab388994648b67571c9dfb4560dca33590b0db98a2e279392e98b1`。原镜像加一层含新 Web 的 linux/amd64 server，基于 `ae7275f` 和未提交的修复及新增功能。00:38:19 健康 200，新 Pod `forgelet-86c8444864-wnt9j`，UID `e797b48b-d018-4876-a870-dd0884e32ff3`，零重启。回读镜像层与运行文件 SHA-256 一致，均为 `4c15ede05b410280931b2f2af29985377baa0fc4005520e3bac84e3221ead253`。
+- **线上验收**。管理配置仍为 v38，与升级前逐项相同，ConfigMap 不变，没有设置任何设备管理标签。13 个仓库 GitHub 授权均正常。实机在线时，Windows 的两个 Ubuntu 环境对 Tasks、CM 和 e2e-app 可接，其余 10 个未授权。原生 WSL2 普通无密钥分支任务对 13 个仓库可接。PR 与标签推送全部排除设备。正式页面以只读方式核对 13 行仓库、Lake 继承默认授权、PR 筛选与 15 条近期任务。未修改线上权限、未重跑业务或推送代码。上线记录、备份、测试日志与页面截图保存在本机私有 `/Volumes/Dev/forgelet-proofs/policy-20261230-001907`。
+
+## 2026-12-30（北京时间）Runner 管理交互重设计
+
+- **实现**。Runners 默认显示调度预览。按结果筛选仓库，近期任务并列展示实际执行位置与当前判断。设备管理包含标签变更影响、维护操作和预览入口。仓库策略分别说明系统默认、仅集群与自定义策略，可核对受影响的环境、设备、标签和凭据。选择限定范围后不能用空列表保存。恢复受信默认需要确认，版本冲突不覆盖其他修改。只读调度接口增加每个环境的 act 和集群回退标志，授权、调度语义和数据库结构未改动。
+- **文档**。更新 README、overview、deployment、architecture、compatibility、plan 以及本机 Forgelet 技能与三份参考文档，技能 YAML 解析通过。补充普通 Windows 构建的配置示例，明确设备标签不约束 Pod。
+- **临时 k3s**。重建包含新界面的 arm64 server，使用只替换测试镜像构建上下文的 Go overlay 和本地缓存镜像。定向 Testcontainers 验证设备与 Pod 共享并发、标签约束、权限、重启及真实 Pod 回退通过（128.801 秒）。未跑完整 make test-integration。测试集群已清理，OrbStack 已恢复原有停止状态。
+- **自动测试**。为只读接口增加自映射和专用设备环境的分类断言。浏览器覆盖设备操作、筛选与历史链接、编辑标签、限制条件为空、策略对照、返回编辑重置确认、恢复默认、409 与手机布局。首次定向浏览器测试有一处选择器同时匹配说明文字和单选项，改为精确匹配后 3 项通过。`GOFLAGS=-p=2 make verify` 成功，包含构建、Go race 单测和进程内集成、lint 0 项、generate、Web 42 项和 Chromium 22 项（46.5 秒）。另用部署前数据核对宽屏及手机截图。
+- **生产配置基线**。升级前线上管理版本已从 v38 变为 v43。对比仅有 `steam-admin` 与 `steam-admin-web` 新增自定义 trusted 策略，均不限制设备标签或环境。以 v43 为准，不回写旧配置。Lake 继续使用系统默认。未添加设备标签或更改仓库权限。
+- **生产部署**。01:00:01 确认无排队或运行中任务，备份 `backup-ccb26d4b4f9757e0999061f07bfc1c50.db`，SQLite quick_check 正常，schema 8。仅更新控制面 server 镜像到 `zot.k.mygo.rocks/forgelet/server@sha256:aaa9f33bdcd05e976d5bac27970e7b11b9b43b9f123b0c78276acd0ce473c624`。新镜像在原镜像上追加基于 ae7275f 及当前未提交改动的 linux/amd64 server。镜像层与运行文件 SHA-256 均为 `c386c337ea04a84ea7f09cb48346b494012897d2c45a8fd8ae8e2a2ec22a37ee`。01:00:18 新 Pod `forgelet-5f9bd5945-2lq4d`，UID `e7a2ef7d-c19f-49b2-aae2-42d060a4a8b6`，健康检查正常、零重启。
+- **生产验证**。ConfigMap、管理配置、设备标签、暂停状态与凭据版本保持一致，13 个仓库 GitHub 授权正常。在线 Windows 设备对两个 Ubuntu 环境的分支任务可匹配 5 个仓库（Tasks、CM、e2e-app、Admin、Admin Web），原生 WSL2 无密钥分支任务可匹配 13 个，需要密钥或包写入时 5 个。PR 和标签推送均不使用设备。正式页面只读验收覆盖桌面与手机、13 行仓库、Lake 限定环境与标签的草稿核对后取消、已有自定义授权、PR 和近期任务。01:00:48 复查健康 200，15 条近期任务按当时状态重评有 9 条符合条件、6 条不匹配。未保存线上示例、未触发业务运行、未提交或推送 Git。日志、备份、回退补丁和截图保存在本机私有目录 `/Volumes/Dev/forgelet-proofs/runner-ui-20261230`。
+
+## 2026-12-30（北京时间）管理工作台与步骤日志
+
+- **范围**。本轮仅改 Web、测试和说明，沿用上轮服务端与 Runner 管理逻辑。侧栏按运行与发布、项目配置、系统管理分组。工作台可直达异常任务和事件，发布按目标筛选，回滚可核对摘要。仓库菜单带入当前项目，变量与密钥按名称查找、复制工作流引用。工作流删除说明自动发现行为，手动运行可填入近期提交，发布目标分四组填写。系统清理说明影响与保留范围。
+- **运行详情**。优先定位异常任务，选中步骤后在地址栏保留任务及步骤。将阶段耗时移到步骤列表下方，提示可定位关联步骤和唯一匹配行。日志按相邻步骤和阶段分组，保留全局行号。支持跨页搜索、错误与警告筛选、上下文、精简显示、折叠、自动换行、实时跟随、全屏、本页复制及完整下载。识别结果不改变任务结论。
+- **自动测试**。新增日志分组、控制符处理、匿名脚本标题、原始行号、跨页定位、URL、手动输入、仓库导航与密钥引用等行为测试。修正 fixture ID 和选择器后，最终 `GOFLAGS=-p=2 make verify` 通过（构建、race、lint、generate、前端检查、53 项 Vitest、25 项 Chromium）。更新 README、架构、总览、部署手册和本机 Forgelet 技能及三份参考，技能 YAML 解析通过。
+- **上线前浏览器核对**。用候选静态资源和生产只读接口复查 11 个入口及 `admin-api / check` 详情，验证 7 个步骤、警告上下文、步骤链接刷新与 390px 布局。此时线上仍提供旧版资源。
+- **临时 k3s**。使用 arm64 server 和缓存镜像，以 Go overlay 仅替换镜像构建上下文。定向 Testcontainers 的嵌入页面和登录授权两项通过（230.932 秒），含 5 个真实 Chromium 用例、执行 Pod、取消、管理配置保存、备份和重启。未跑全量 `make test-integration`。
+- **候选镜像**。linux/amd64 二进制在无网络、只读文件系统和非 root 容器中通过启动参数检查。以当前线上镜像为基础替换 server，在私有仓库按 digest 读取新层与本地二进制逐字节比对。部署前发现 steam-api 和 steam-tasks 在运行，等待业务空闲窗口。
+- **连续日志**。额外定向运行 `batched_Unicode_logs_survive_restart_without_loss_or_duplicate_sequences` 通过（Testcontainers 共 77.312 秒）。临时 k3s 中控制面重启后执行 Pod UID 不变，Unicode、脱敏与序列号检查通过。临时集群已移除，OrbStack 恢复到测试前的停止状态。
+- **部署基线**。线上管理版本从上次 v43 变为 v45（API、Lake 已有 trusted），等待期间又变为 v46（Tasks 也已有自定义 trusted）。保留 v46 的全部策略，以升级前实际读取值逐项核对。steam-api 自行完成。按本次授权取消仍在运行的 steam-tasks `3f55d346193ce1e7bc7e8f46`，保留原记录。01:29 确认无活跃任务，备份 `backup-ed104d28d1a31e702181356041b5afef.db`，SQLite quick_check 通过，schema 8。脚本多次登录触发 HTTP 429，切换前停止，改为复用会话并等待限流窗口结束。
+- **上线与核对**。01:30:31 再次确认空闲，仅把 Deployment 的 server 镜像更新为 `zot.k.mygo.rocks/forgelet/server@sha256:b811a24a980fe9e95e931c7053ee6adcec9ecec930c54259f11a9e82ee61620d`。01:30:47 健康检查通过，容器内二进制与本地 SHA-256 一致。配置文件、管理配置 v46、设备标签、暂停状态与凭据版本逐项一致，13 个仓库 GitHub 授权正常。使用正式资源和生产 API 只读复查 11 个入口和示例运行详情，验证窄屏、告警上下文及步骤刷新。未提交或推送 Git。
+- **恢复业务**。01:30:50 使用原运行的 rerun 接口重跑一次，确认原提交 `51ea83b1066e15887f582e7b9fc68916dc3807ce`、main 分支和工作流路径一致。新运行 [0fc05459](https://forgelet.k.mygo.rocks/runs/0fc05459e720905efdd0a2bf591ef700) 中，Windows 设备 `windows-wslc-01` 已领取 `image / reliability` 并上报准备进度。此次验证截至启动，不代表业务发布已完成。
+
+## 2026-12-30（北京时间）历史记录检索与项目管理
+
+- **范围与实现**。运行和发布的管理 API 增加服务端分页查询，按创建时间和 ID 倒序读取保留期内的数据。翻页复用创建时间上界，状态继续更新。旧调用仍取最近 100 条。没有增加数据库迁移或常驻组件。五个列表共用筛选、计数、每页条数和跳页操作，保留旧地址与返回位置。
+- **管理流程**。「发布管理」从状态和下一步操作追查发布，可从目标查看相应记录和 GitOps 配置。「仓库与工作流」展示自动发现、指定 Git 文件或 Forgelet 托管规则，新增首条规则前提示触发范围变化。添加仓库弹窗的搜索、账号、接入情况和可见性筛选覆盖完整候选列表，只有结果区滚动。已同步 README、部署手册、架构、总览和本机 Forgelet 技能及两份参考，技能 YAML 校验通过。
+- **自动测试**。增加 API 参数和鉴权、126 条历史与翻页期间插入新记录、任务状态聚合、筛选后操作对象、配置保留和弹窗滚动回归。初次浏览器测试中两个旧选择器不适用，改为定位新的状态选项和弹窗内部操作。最终 `GOFLAGS=-p=2 make verify` 通过，含构建、race、lint、generate、前端检查、53 项 Vitest、27 项 Chromium。
+- **临时 k3s**。用 arm64 候选程序和缓存镜像，通过 Go overlay 替换镜像构建上下文。定向运行嵌入页面、管理员与 GitHub 登录两组 Testcontainers 用例通过（266.474 秒），含 5 个真实浏览器用例，覆盖创建 Pod、按运行 ID 和状态检索、日志、取消、备份及重启。未执行全量 `make test-integration`。临时集群已移除，等待其他 PostgreSQL 测试容器退出，确认无运行容器后将 OrbStack 恢复为测试前的停止状态。
+- **生产升级**。linux/amd64 二进制经非 root、无网络和只读容器参数检查，新镜像层从私有仓库回读后逐字节验证。01:55:14 确认无活跃运行或执行 Pod，备份 `backup-ae4ef423049ca9aad99a0287603d3a37.db`，SQLite quick_check 通过，schema 8，无排队、启动中或运行中的任务。01:55:16 仅更新 Deployment 的 server 镜像为 `zot.k.mygo.rocks/forgelet/server@sha256:2d819faadb27f1367bf03ea5a9bfd51684425ee4d98714bbcdb96442db95d831`，01:55:30 健康检查通过，容器内二进制 SHA-256 与候选一致。管理配置 v46、ConfigMap、设备标签及暂停状态、仓库策略不变。Windows 在线，13 个仓库授权正常。没有取消、触发或重跑业务任务，未提交或推送 Git。
+- **线上只读复查**。新列表 153 次运行，旧调用仍为 100 次。实际跳到第 8 页共 13 条，打开最早的运行，返回列表保留页码，再按 ID 搜索唯一结果。核对 10 条发布及目标筛选、10 个发布目标、20 条工作流列表项、13 个接入仓库。添加仓库在 64 个候选中翻页并按可见性筛选，1440px 与 390px 均为单一滚动区，五个列表在窄屏无页面横向溢出。
+- **上次业务重跑结果**。本次升级前，上轮恢复的 [steam-tasks 运行](https://forgelet.k.mygo.rocks/runs/0fc05459e720905efdd0a2bf591ef700?job=9de80ddc3da9129d5c427357&step=__step_8) 已在 Windows 的第 8 步单元和竞态检查中失败，日志报告 `TestMetadataRolesUseDedicatedValkeyAndCloseIt` 失败。此次只记录结果，未修改业务仓库。
+- **切换后另有配置变化**。01:55:34 控制面升级核对时管理配置与 v46 基线逐项一致。01:56 再次读取时已为 v47，唯一配置差异是 `tasks` 目标不再指定 `workload_path`。线上页面验证拦截非 GET 请求，脚本没有提交管理配置。使用本地浏览器和隔离的模拟 API 将 v46 的同一目标打开后直接保存，核对原有字段均保留，含 Deployment 文件路径。未确认 v47 的修改来源，保留该版本。额外复查时短时间多次登录触发一次 HTTP 429，未影响已完成的部署和页面检查。01:58:08 复查登录成功，管理配置仍为上述 v47，设备设置不变，运行总数已增至 154。

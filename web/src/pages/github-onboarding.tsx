@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { parseInputs } from '../lib/model'
 import { Play } from 'lucide-react'
 import { api } from '../lib/api'
 import { queryClient } from '../lib/queries'
@@ -10,7 +11,7 @@ export default function FirstRun({
   repository,
   close,
 }: {
-  repository: GitHubRepository
+  repository: Pick<GitHubRepository, 'id' | 'full_name'> & { default_branch?: string }
   close: () => void
 }) {
   const [preview, setPreview] = useState<GitHubPreview>()
@@ -26,11 +27,9 @@ export default function FirstRun({
     setError(undefined)
     setPreview(undefined)
     try {
-      const values: unknown = JSON.parse(inputs)
-      if (!values || typeof values !== 'object' || Array.isArray(values))
-        throw new Error('Inputs 必须是 JSON 对象')
-      setCheckedInputs(values as Record<string, unknown>)
-      setPreview(await api.githubPreview(repository.id, event, values as Record<string, unknown>))
+      const values = event === 'workflow_dispatch' ? parseInputs(inputs) : {}
+      setCheckedInputs(values)
+      setPreview(await api.githubPreview(repository.id, event, values))
     } catch (e) {
       setError(e)
     } finally {
@@ -60,7 +59,7 @@ export default function FirstRun({
   }
   return (
     <Dialog
-      title="检查 workflow 与首次运行"
+      title="检查并运行工作流"
       onClose={() => {
         if (!busy) close()
       }}
@@ -68,7 +67,7 @@ export default function FirstRun({
       <div className="dialog-body form-stack">
         <p>
           <strong>{repository.full_name}</strong> · 自动读取默认分支{' '}
-          {repository.default_branch || '（空）'}
+          {repository.default_branch || ''}
         </p>
         <label>
           触发事件
@@ -81,8 +80,8 @@ export default function FirstRun({
               setPreview(undefined)
             }}
           >
-            <option value="push">push</option>
-            <option value="workflow_dispatch">workflow_dispatch</option>
+            <option value="push">分支推送 (push)</option>
+            <option value="workflow_dispatch">手动触发 (workflow_dispatch)</option>
           </select>
         </label>
         {event === 'workflow_dispatch' && (
@@ -100,7 +99,7 @@ export default function FirstRun({
           </label>
         )}
         <button className="button button-primary" disabled={busy} onClick={() => void inspect()}>
-          {busy ? '处理中…' : '检查默认分支 workflow'}
+          {busy ? '处理中…' : '检查默认分支工作流'}
         </button>
         {error != null && <ErrorPanel error={error} />}
         {preview && (
@@ -109,9 +108,9 @@ export default function FirstRun({
               本次检查与运行固定到 {preview.sha}，ref {preview.ref}。
             </p>
             {!preview.workflows.length && (
-              <Empty title="没有已启用的 workflow">
+              <Empty title="没有已启用的工作流">
                 <p>
-                  在 .github/workflows 添加兼容的 YAML，或在 Workflows 页面配置控制面
+                  在 .github/workflows 添加兼容的 YAML，或在工作流页面配置托管
                   YAML，再重新检查。runs-on 使用系统配置的 profile。
                 </p>
               </Empty>
@@ -130,7 +129,7 @@ export default function FirstRun({
                   onClick={() => void start(file.path)}
                 >
                   <Play size={14} />
-                  运行此 workflow
+                  运行此工作流
                 </button>
               </article>
             ))}

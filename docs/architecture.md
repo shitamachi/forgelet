@@ -28,7 +28,7 @@ flowchart LR
 - 常驻一个 server Pod；无任务时没有 executor Pod。默认全局并发 4，可配置为 1–1024；实际额度按节点容量设置。
 - SQLite 使用 `modernc.org/sqlite`，一个连接、WAL、busy timeout、外键、数据目录文件锁。
   单副本 Recreate；数据库与日志共用数据 PVC，不依赖 PostgreSQL、CRD、Loki、MinIO、消息队列。
-- 一个可执行 job 使用一个主 Pod、一个 executor 进程；该 job 的 steps 共享 workspace。
+- 一个集群 job 使用一个主 Pod、一个 executor 进程；该 job 的 steps 共享 workspace。
   多个 job 在不同 Pod 并发，不共享环境、输出或工作目录。
 - 原生 Pod 使用 `restartPolicy: Never`，不使用 Kubernetes Job 自动重试。
   不使用 GitHub Runner、ARC 或 Tekton。默认 native profile 不使用 Docker；10.5b 显式 act profile 使用 Pod 自有按需 Docker，不挂宿主 socket。
@@ -93,9 +93,12 @@ Vite 产物通过 `internal/webui` 的 `go:embed` 编入原控制面，Node/npm 
 字体随包提供，不依赖第三方 CDN。版本固定在 package-lock，使用 npm ci 重现。
 
 - 工作台、运行筛选/详情、needs 分层图、手动创建/取消/重跑、产物下载、发布/Flux 状态与回滚、仓库 vars/secrets、系统水位/保留/备份/事件诊断。
-- TanStack Query 管理服务端状态与失效；取消/回滚等操作等待真实 API 响应，不自动重试写操作。筛选和选中 job 保存在 URL，支持深链接和刷新。
-- 状态按 2–10 秒轮询，后台页减少活动；日志按 seq 游标持续排空全部 256 块分页，终态后收完最后输出。浏览器按 1000 行分页渲染，支持 step 筛选、文本搜索和跟随输出；完整下载由 Go 流式分页输出。
-- Step 结果在 job 完成后确认，不从 job 的 running 状态虚构每一步进度。历史/日志过期、空列表、网络失败和 GitOps 冲突都有明确页面状态。
+- 「仓库与工作流」保留 `/connections` 和 `/workflows` 两个路由，「发布管理」保留 `/deployments` 和 `/targets`。仓库、工作流、目标对管理配置在本地先筛选再分页，编辑与删除使用原始配置索引和版本。添加仓库对已取得的目录分页，搜索、账号、接入情况、可见性作用于整个目录。弹窗只允许结果区域滚动。
+- 历史列表使用 `GET /api/runs` 和 `GET /api/deployments` 的 `page` 查询。SQLite 在同一事务内计算总数、可选范围和当前页记录，按创建时间和 ID 倒序，只有当前页加载详情摘要。运行状态由任务聚合，优先级与详情一致。向后翻页携带首屏的 `until` 避免后续新记录推移页边界，回第一页或换条件后读取最新数据。状态变化和保留清理仍可能改变匹配数。无数据库迁移和新依赖。
+- TanStack Query 管理服务端状态与失效；取消/回滚等操作等待真实 API 响应，不自动重试写操作。运行与发布列表的筛选条件、详情选中的 job 与 step 保存在 URL，支持深链接和刷新。日志搜索词和临时折叠状态仅留在组件内。
+- 运行与发布列表首页每 5 秒更新，后续页每 15 秒更新。其他状态按 2–10 秒轮询，后台页减少活动。日志按 seq 游标持续排空全部 256 块分页，终态后收完最后输出。完整下载由 Go 流式分页输出。
+- 浏览器按相邻的 step_id 拼接分块、去除 ANSI 控制符，再按原始顺序编号。相同步骤的准备、执行和清理可以多次出现。先筛选再按每页 1000 行渲染，点击匹配行号可在当前步骤范围内恢复上下文。精简显示只改变呈现，日志按文本处理，警告和错误的模式匹配不参与结果判定。
+- 步骤优先展示工作流名称、Action 或显式 ID。匿名脚本只用已知命令名称或序号，不把参数、赋值或脚本正文用作标题。执行中按回报进度显示，结束后以任务结果为准。历史/日志过期、空列表、网络失败和 GitOps 冲突都有明确页面状态。
 - `/api/config` 只返回仓库、profile、target、功能开关和保留期；不返回 token、密钥或 registry Secret 引用。Secret 编辑仅写入新值，读取接口继续只返回名称。
 - 静态资源使用内容哈希与长期缓存，入口 HTML 不缓存；未知 API/内部路径不会 fallback 到 HTML。启用 CSP、nosniff 和 frame-ancestors，日志以文本呈现。
 
@@ -185,7 +188,7 @@ GitHub App 私钥、webhook secret、加密主密钥、执行 profile 和基础�
 上传块上限 64 KiB；executor 实际按 8 KiB 分包，待上传缓冲上限 1 MiB，支持背压与取消后有界 flush。
 超过存储上限返回明确错误，job 不能伪报成功；不是静默截断。
 API 每次返回最多 256 块，按 `after` 续读；SSE 支持断点。Web 持续排空日志分页，下载接口流式返回全部块。
-运行列表目前最多最近 100 条。默认每 10 分钟分批清理：日志 7 天、历史 30 天、已处理事件 payload 30 天、备份 7 天；
+运行与发布列表支持保留期内的服务端检索和分页。无分页参数的旧接口仍返回最近 100 条。默认每 10 分钟分批清理：日志 7 天、历史 30 天、已处理事件 payload 30 天、备份 7 天；
 管理员可调用 `POST /api/maintenance` 立即执行同一策略。保留期从终态时间计算（事件按接收时间、备份按修改时间），
 不是从 job 创建时间计算；整个 run 未完成或仍有对应 Pod 时保护其历史和日志。真实 GitHub Checks 待回写时保留历史。
 日志过期后标记 `logs_expired`，日志 JSON/SSE 请求返回 410，详情页仍展示结果；历史过期后返回 404。
@@ -770,7 +773,7 @@ flowchart LR
 
 微软在 2026-09-29 宣布 WSLC GA，当前文档要求 WSL ≥ 2.9.3。`wslc.exe` 经 `wslservice.exe` 使用 WSL 虚拟机，`wslcsession.exe` 代表调用用户管理容器、挂载与网络。镜像和容器状态在每 session 的 VHD 中，删除容器可丢弃其临时文件系统。CLI session 的 CPU、内存、磁盘和空闲关停由 `%LOCALAPPDATA%\wslc\settings.yaml` 管理。容器网络经 Windows 网络栈接入，实际私网 DNS、VPN 路由和证书信任仍要从容器内验证。[微软 GA 公告](https://blogs.windows.com/windowsdeveloper/2026/09/29/wsl-containers-now-generally-available/)、[WSLC 架构](https://devblogs.microsoft.com/commandline/wslc-architecture-deep-dive/)、[固定提交的配置文档](https://github.com/MicrosoftDocs/WSL/blob/526e57752f7241dc7e98f14b1033905e8e675587/WSL/wsl-container-settings.md)
 
-Windows 端先用 CLI 做薄适配。用唯一 attempt 名称和 forgelet 所有权标记执行 create/start、inspect、stop 和 remove，启动响应丢失时先核对容器再决定下一步。用容器自己的文件系统保存工作区，凭据通过私有启动通道进入容器，命令行和容器配置元数据中无明文。Windows 桌面 App 在用户启用接单期间管理 agent，WSLC VM 可在容器退出后空闲关停。首轮以专用用户前台启动，实测停止接单、关闭 App、睡眠唤醒和 Windows 重启。若 CLI 无法可靠传递启动凭据或观测退出，再考虑官方 SDK 的 `Session`、`Container` 和 `Process` 接口。[固定提交的 CLI 与 API 文档](https://github.com/MicrosoftDocs/WSL/blob/526e57752f7241dc7e98f14b1033905e8e675587/WSL/wsl-container.md)、[WSL API reference](https://wsl.dev/api-reference/)
+Windows 端先用 CLI 做薄适配。用唯一 attempt 名称和 forgelet 所有权标记执行 create/start、inspect、stop 和 remove，启动响应丢失时先核对容器再决定下一步。用容器自己的文件系统保存工作区，凭据通过私有启动通道进入容器，命令行和容器配置元数据中无明文。Windows 桌面 App 在用户启用任务执行期间管理 agent，WSLC VM 可在容器退出后空闲关停。首轮以专用用户前台启动，实测暂停调度、关闭 App、睡眠唤醒和 Windows 重启。若 CLI 无法可靠传递启动凭据或观测退出，再考虑官方 SDK 的 `Session`、`Container` 和 `Process` 接口。[固定提交的 CLI 与 API 文档](https://github.com/MicrosoftDocs/WSL/blob/526e57752f7241dc7e98f14b1033905e8e675587/WSL/wsl-container.md)、[WSL API reference](https://wsl.dev/api-reference/)
 
 ### WSLC 能否接入统一容器执行（2026-11-15 评估）
 
@@ -834,7 +837,7 @@ Windows 桌面端沿用同一租约协议，但 job 不在 Windows 账户下直�
 
 ### Runner 观测与空闲设备分配（2026-11-09）
 
-设备在轮询里附带一份自述，控制面据此展示设备并决定谁先接单。采集刻意保持廉价：每 30 秒读一次 `/proc/loadavg` 与 `/proc/meminfo`（Linux）、`sysctl vm.loadavg` 与 `hw.memsize`（macOS）、`GlobalMemoryStatusEx` 与两次 `GetSystemTimes` 采样（Windows）；不启动子进程、不遍历进程、不采样磁盘或网络。Windows 没有 load average，用两次 CPU 时间差换算成「忙碌核数」，与 Linux/macOS 的量纲一致。任务执行本身不受任何限速，这里的低开销只针对观测。
+设备在轮询里附带一份自述，控制面据此展示设备并决定任务分配顺序。采集刻意保持廉价：每 30 秒读一次 `/proc/loadavg` 与 `/proc/meminfo`（Linux）、`sysctl vm.loadavg` 与 `hw.memsize`（macOS）、`GlobalMemoryStatusEx` 与两次 `GetSystemTimes` 采样（Windows）；不启动子进程、不遍历进程、不采样磁盘或网络。Windows 没有 load average，用两次 CPU 时间差换算成「忙碌核数」，与 Linux/macOS 的量纲一致。任务执行本身不受任何限速，这里的低开销只针对观测。
 
 报告内容：OS、架构、runner 版本、执行后端（`native`/`wslc`）与引擎版本、逻辑核数、物理内存与可用内存、1 分钟负载、报告时间。控制面对字段做上界校验，非法报告整份丢弃。在线时的内存与负载实时用于展示与打分；离线时展示最近一次报告中稳定的部分（平台、引擎、核数、总内存），并标注「上次报告」。最近连接时间每分钟最多落盘一次，因此控制面重启后仍能回答「上次在线」。
 
@@ -864,11 +867,13 @@ Windows 桌面端沿用同一租约协议，但 job 不在 Windows 账户下直�
 
 ### 2026-11-15：完整 act 的桌面租约路径
 
-`runner_act_image` 固定每个 attempt 的独立 Docker 引擎基础镜像，`runner_registry_config` 指向控制面上的只读工具镜像拉取配置目录。管理员用 `runner_fallbacks: {ubuntu-latest: ubuntu-latest}` 将现有 act profile 加入 Runner 优先队列，并用 `runner_secrets` 明确授权可信仓库。未授权仓库保持 Pod 执行；无就绪设备时也回退 Pod。逻辑 profile、reusable 编译与原步骤/超时不变，控制节点仍由控制面推进。
+`runner_act_image` 固定每个 attempt 的独立 Docker 引擎基础镜像，`runner_registry_config` 指向控制面上的只读工具镜像拉取配置目录。管理员用 `runner_fallbacks: {ubuntu-latest: ubuntu-latest}` 将现有 act profile 加入 Runner 优先队列，并在 Runners 页授权可信仓库或沿用 `runner_secrets` 默认值。未授权仓库保持 Pod 执行；无就绪设备时也回退 Pod。逻辑 profile、reusable 编译与原步骤/超时不变，控制节点仍由控制面推进。
+
+act 自映射保留同名 Pod profile。只有分支 push 和分支 workflow_dispatch 能生成设备执行计划。同仓库 PR 与标签推送沿用原 Pod 的准入、权限和镜像检查，不记录设备环境或回退标签。已有设备计划仍须重新校验身份与事件限制。显式设备标签没有这一 Pod 路径。
 
 环境快照包含固定引擎/工作镜像、Linux 目标平台、CPU/内存、BuildKit 配置与缓存预算；设备只领取完全匹配且已准备的环境。Mac 在 OrbStack 上创建与宿主同架构的 privileged 独立引擎沙箱，复制应用内置 Linux arm64 监督器和 act worker，通过 stdin 传当前 attempt。工作容器和默认镜像构建平台按集群指定 linux/amd64，CPU affinity 限制并行工具所见核数。没有宿主 Docker socket、源码目录或控制面密钥挂载。设备认证留在桌面，工作容器拿不到设备 token。
 
-执行器复用 RunRemote、现有 act worker、控制/日志/结果与 scoped cache API。工具拉取配置经当前 attempt 的 credentials 端点短时返回，并在执行器私有临时目录使用，任务结束清除；它只允许读取工具镜像。业务 publisher 仍使用仓库已有的 Zot secrets。沙箱按设备所有权和 attempt 命名清理，正常结束及孤儿回收同时删除匿名卷。安装包缺少 Linux 内核时不得声明完整 act 就绪；当前仅 Mac 包含此资源，Windows 完整路径尚未验收。
+执行器复用 RunRemote、现有 act worker、控制/日志/结果与 scoped cache API。工具拉取配置经当前 attempt 的 credentials 端点短时返回，并在执行器私有临时目录使用，任务结束清除；它只允许读取工具镜像。业务 publisher 仍使用仓库已有的 Zot secrets。沙箱按设备所有权和 attempt 命名清理，正常结束及孤儿回收同时删除匿名卷。安装包缺少 Linux 内核时不得声明完整 act 就绪。Mac OrbStack 与 Windows WSL2 均已打包并验证这条路径，WSLC 只提供原生容器执行。
 
 完整 act 快照还包含现有 `act.data_limit` 对应的磁盘预算（默认24GiB）。桌面在上报就绪前探测引擎所在 Docker 文件系统的实际可用空间，读取失败或不足预算不声明完整环境；不能用 macOS 外置盘剩余空间代替 VM 内可写空间。这是准入检查，不是共享宿主磁盘的配额或预留。
 
@@ -884,3 +889,11 @@ Queued自动来源先核对持久化run身份及当前分支，再读取GitOps�
 Observation随delivery JSON持久化revision、image、ready、pending、scaled_to_zero和reason。首次未就绪仍delivered；已部署后的实际退化为degraded，短暂Flux协调只更新pending说明并保留先前状态。下一次轮询在状态转换后计算，pending/degraded按30秒，稳定健康按120秒；期望0副本需实际副本全部为0且无terminating副本，再按已应用/保持停止显示。新增degraded沿用现有SQLite body/CAS和活跃记录查询、备份隔离，无schema迁移或新服务。
 
 管理员redeliver使用当前已验证Target创建新快照，ID由原记录与完整目标配置确定；仅允许同成功来源、同target名称和同artifact仓库，过期自动来源拒绝。重复调用返回同一新记录，原记录与失败历史保留；精确digest已经应用时确认实际GitOps head，不制造重复提交或rollout。回滚仍是新的预期digest保护投递，workload模式只还原所选容器。
+
+### 2026-12-30 Runner 仓库策略与调度预览
+
+- `runs-on` 仍是一个执行环境名。设备轮询报告后端和已准备的容器快照，管理员单独维护设备的 `tags`。仓库 `runner_policy.profiles` 为空时不限制环境，否则须命中其中一个。设备必须拥有 `runner_policy.tags` 的全部标签。标签只能筛选，不能证明 CPU 指令集、安装工具、授权凭据或修改 Pod 节点选择。
+- 没有覆盖规则时保留原生无密钥任务和 `runner_secrets` 的历史语义。覆盖规则有 `pod`、`limited`、`trusted` 三种。`limited` 检查密钥引用、绑定、必需密钥、包凭据及写权限。工作流引用这些输入时，原 act profile 留给 Pod，显式设备任务报错。只读源码和工具镜像凭据仍按原路径签发。分支来源、GitHub 授权、镜像环境和构建策略独立校验。
+- 仓库规则随 SQLite management 版本保存，专用写接口校验版本。普通仓库编辑和重新启用会保留原规则，删除仓库会移除覆盖。设备标签与注册记录一起保存，标签修改检查设备版本，重新配对同名离线设备清空标签。存储仍为 schema v8，旧二进制不执行新规则。
+- 轮询与 Pod 预约共用设备锁，在事务选择前捕获只读授权快照。更空闲的设备须覆盖当前设备的管理标签，才能让当前设备让出本轮。重复领取、claim、续租及返回凭据前重新检查设备授权。撤权不回收已经交给进程的内容。显式设备任务失去匹配设备后可能等待，管理员可取消。已经分配给 Pod 的任务不迁回设备。
+- 预览只查询控制面和 SQLite，不拉取代码、不创建运行。`GET /api/runner-routing` 同时返回 `environments`，按配置说明每个环境是否使用 act 和是否存在集群回退。界面按设备最近上报的环境与管理员标签估算策略覆盖范围，含离线设备。正式调度判断来自服务端。策略编辑先对比变更，再按生效权限要求管理员确认，恢复受信系统默认也须确认。近期任务按仓库、工作流路径、任务名、事件、ref 和 profile 取最近一条，基于当前规则和就绪状态判断。历史位置只使用持久化的 Runner ID 或 Pod UID。预览不模拟依赖图、并发组、触发过滤、设备竞争、工具安装或集群可调度性。

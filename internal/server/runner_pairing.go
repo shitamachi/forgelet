@@ -222,6 +222,8 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		entry.Digest = digest
+		// A replacement machine must be tagged independently of its reused name.
+		entry.Tags = nil
 		if err := s.saveRunnerLocked(r.Context(), name, entry); err != nil {
 			serverError(w, err)
 			return

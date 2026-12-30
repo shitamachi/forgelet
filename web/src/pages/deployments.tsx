@@ -1,153 +1,195 @@
-import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, GitBranch, Rocket, Search } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, ExternalLink } from 'lucide-react'
 import { queries } from '../lib/queries'
 import { date, shortSHA } from '../lib/model'
+import { deploymentHint } from '../lib/delivery'
+import { useHistoryPage, useList } from '../lib/lists'
+import {
+  AreaTabs,
+  Filter,
+  SearchBox,
+  QuickFilters,
+  TimeFilter,
+  Results,
+  Pager,
+} from '../components/lists'
 import { Empty, ErrorPanel, Loading, PageHeader, Status } from '../components/ui'
+
+const status = {
+  active: '进行中',
+  issues: '需要处理',
+  queued: '排队中',
+  preparing: '准备发布',
+  awaiting_merge: '等待合并',
+  delivered: '等待部署',
+  deployed: '已部署',
+  degraded: '部署健康异常',
+  superseded: '已被替代',
+  conflict: '发布冲突',
+  cancelled: '已取消',
+}
 export default function Deployments() {
-  const records = useQuery(queries.deliveries)
   const config = useQuery(queries.config)
-  const [search, setSearch] = useState('')
-  const [state, setState] = useState('all')
-  const shown =
-    records.data?.filter(
-      (d) =>
-        (state === 'all' || d.state === state) &&
-        `${d.target.name} ${d.target.repository} ${d.digest} ${d.commit || ''}`
-          .toLowerCase()
-          .includes(search.toLowerCase()),
-    ) ?? []
+  const { filters, change, clear } = useList('/deployments')
+  const records = useHistoryPage('deployments', filters)
+  const { q, state, target, days, repo } = filters
+  const filtered = !!(q || days || repo || target || (state && state !== 'all'))
+  const targets = [
+    ...new Set([
+      ...(config.data?.targets ?? []).map((t) => t.name),
+      ...(records.data?.choices ?? []),
+    ]),
+  ].sort()
+  const paging = { scope: '发布记录', data: records.data, change }
   return (
     <>
-      <PageHeader title="发布" description="关联 GitOps 提交、镜像 digest 与集群实际部署结果。" />
-      {config.data?.targets.length ? (
-        <div className="targets-strip">
-          {config.data.targets.map((t) => (
-            <div key={t.name}>
-              <Rocket size={17} />
-              <div>
-                <strong>{t.name}</strong>
-                <span>
-                  {t.namespace} / {t.deployment}
-                </span>
-              </div>
-              <span className="tag">{t.mode === 'pr' ? 'Pull request' : 'Direct'}</span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <section className="panel">
-        <div className="filter-bar">
-          <label className="search-field">
-            <Search size={17} />
-            <input
-              aria-label="搜索发布"
-              placeholder="搜索目标、仓库、digest 或 commit"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-          <select
-            aria-label="筛选发布状态"
+      <PageHeader title="发布记录" description="查看镜像发往哪个应用、发布进度和需要处理的问题。" />
+      <AreaTabs area="release" />
+      <section className="panel list-panel">
+        <div className="list-filters">
+          <SearchBox
+            name="搜索发布"
+            hint="应用、仓库、镜像、提交或运行 ID"
+            value={q}
+            change={(q) => change({ q })}
+          />
+          <Filter
+            label="发布目标"
+            aria="筛选发布目标"
+            all="全部目标"
+            options={targets}
+            value={target}
+            change={(target) => change({ target })}
+          />
+          <Filter
+            label="发布状态"
+            aria="筛选发布状态"
+            all="全部状态"
+            options={status}
             value={state}
-            onChange={(e) => setState(e.target.value)}
-          >
-            <option value="all">全部状态</option>
-            {Object.entries({
-              queued: '排队中',
-              preparing: '准备发布',
-              awaiting_merge: '等待合并',
-              delivered: '等待部署',
-              deployed: '已部署',
-              degraded: '部署健康异常',
-              superseded: '已被替代',
-              conflict: '发布冲突',
-              cancelled: '已取消',
-            }).map(([v, name]) => (
-              <option key={v} value={v}>
-                {name}
-              </option>
-            ))}
-          </select>
+            change={(state) => change({ state })}
+          />
+          <TimeFilter filters={filters} change={change} />
         </div>
+        <Results {...paging}>
+          <QuickFilters
+            options={{
+              all: '全部',
+              issues: '需要处理',
+              awaiting_merge: '等待合并',
+              active: '进行中',
+              deployed: '已部署',
+            }}
+            value={state}
+            change={(state) => change({ state })}
+          />
+          {repo && <span className="tag">{repo}</span>}
+          {filtered && (
+            <button className="text-link" onClick={clear}>
+              清除筛选
+            </button>
+          )}
+        </Results>
         {records.isPending ? (
           <Loading />
         ) : records.isError ? (
           <ErrorPanel error={records.error} retry={() => void records.refetch()} />
-        ) : !shown.length ? (
-          <Empty title={records.data.length ? '没有匹配的发布' : '还没有发布记录'}>
-            {config.data?.features.delivery
-              ? '在 workflow 中使用 forgelet/deploy@v1，成功运行后会生成发布记录。'
-              : '配置 GitOps target 与 Flux 观测后，即可在这里跟踪发布。'}
-          </Empty>
+        ) : !records.data.total ? (
+          filtered ? (
+            <Empty title="没有匹配的发布">请调整目标、状态或时间范围。</Empty>
+          ) : (
+            <Empty
+              title="还没有发布记录"
+              action={
+                <Link to="/targets" className="button">
+                  管理发布目标
+                </Link>
+              }
+            >
+              设置发布目标后，通过工作流发布镜像，进度会显示在这里。
+            </Empty>
+          )
         ) : (
           <div className="table-scroll">
-            <table>
+            <table className="history-table release-table">
               <thead>
                 <tr>
-                  <th>发布目标</th>
-                  <th>状态</th>
-                  <th>镜像 / GitOps</th>
+                  <th>目标与应用</th>
+                  <th>发布状态与下一步</th>
+                  <th>镜像与来源</th>
                   <th>创建时间</th>
+                  <th>
+                    <span className="sr-only">详情</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {shown.map((d) => (
+                {records.data.items.map((d) => (
                   <tr key={d.id}>
                     <td>
                       <Link
                         to="/deployments/$deploymentId"
                         params={{ deploymentId: d.id }}
+                        state={{ releaseList: filters }}
                         className="row-title"
                       >
                         {d.target.name}
-                        {d.rollback_of && <span className="tag">回滚</span>}
                       </Link>
+                      {d.rollback_of ? (
+                        <span className="tag">回滚</span>
+                      ) : d.retry_of ? (
+                        <span className="tag">重新投递</span>
+                      ) : null}
                       <div className="row-secondary">
                         {d.target.namespace} / {d.target.deployment}
                       </div>
                     </td>
                     <td>
                       <Status state={d.state} />
-                      {d.observation?.reason && (
-                        <div className="row-secondary">
-                          {d.observation.pending
-                            ? '观测更新中'
-                            : d.observation.scaled_to_zero
-                              ? '已应用 · 保持 0 副本'
-                              : d.observation.reason}
-                        </div>
-                      )}
+                      <div className="row-secondary">{deploymentHint(d)}</div>
                       {d.error && (
-                        <div className="row-error" title={d.error}>
-                          {d.error}
-                        </div>
+                        <details className="release-error">
+                          <summary>查看原因</summary>
+                          <p>{d.error}</p>
+                        </details>
+                      )}
+                      {d.state === 'awaiting_merge' && d.url && /^https:\/\//i.test(d.url) && (
+                        <a className="text-link" href={d.url} target="_blank" rel="noreferrer">
+                          查看拉取请求 <ExternalLink size={12} />
+                        </a>
                       )}
                     </td>
                     <td>
-                      <code>{shortSHA(d.digest)}</code>
-                      <div className="row-secondary with-icon">
-                        <GitBranch size={14} />
-                        {d.commit ? (
-                          <a
-                            href={`https://github.com/${d.target.repository}/commit/${d.commit}`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {shortSHA(d.commit)}
-                            <ArrowUpRight size={12} />
-                          </a>
-                        ) : (
-                          '等待 GitOps 提交'
-                        )}
+                      <code title={d.digest}>
+                        {d.target.image.split('/').pop()}@{shortSHA(d.digest)}
+                      </code>
+                      <Link
+                        className="list-sub-link"
+                        to="/runs/$runId"
+                        params={{ runId: d.run_id }}
+                      >
+                        运行 #{d.run_id.slice(0, 8)}
+                        <ArrowUpRight size={12} />
+                      </Link>
+                    </td>
+                    <td>
+                      <time title={d.created_at}>{date(d.created_at)}</time>
+                      <div className="row-secondary">
+                        {d.commit ? 'GitOps · ' + shortSHA(d.commit) : '#' + d.id.slice(0, 8)}
                       </div>
                     </td>
                     <td>
-                      {date(d.created_at)}
-                      <div className="row-secondary">
-                        <code>#{d.id.slice(0, 8)}</code>
-                      </div>
+                      <Link
+                        className="list-open"
+                        to="/deployments/$deploymentId"
+                        state={{ releaseList: filters }}
+                        params={{ deploymentId: d.id }}
+                        aria-label={'查看发布详情 ' + d.id}
+                      >
+                        详情
+                        <ChevronRight size={14} />
+                      </Link>
                     </td>
                   </tr>
                 ))}
@@ -155,6 +197,7 @@ export default function Deployments() {
             </table>
           </div>
         )}
+        <Pager {...paging} />
       </section>
     </>
   )

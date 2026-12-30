@@ -79,6 +79,32 @@ jobs:
 		api(t, ctx, httpClient, endpoint, "PUT", "/api/runners/"+profile+"/pause", map[string]bool{"paused": true}, token, 200)
 		api(t, ctx, httpClient, endpoint, "POST", "/runner/v1/poll", poll, registration.Token, 204)
 		api(t, ctx, httpClient, endpoint, "PUT", "/api/runners/"+profile+"/pause", map[string]bool{"paused": false}, token, 200)
+		// No tag from the client can satisfy an operator restriction. Test it
+		// before the grant and check both sides of the binding after restart.
+		var management struct{ Version int }
+		must(t, json.Unmarshal(api(t, ctx, httpClient, endpoint, "GET", "/api/management", nil, token, 200), &management))
+		saveRule := func(mode string, tags []string) {
+			must(t, json.Unmarshal(api(t, ctx, httpClient, endpoint, "PUT", "/api/runner-policy", map[string]any{
+				"version": management.Version, "repository": "test/project", "policy": map[string]any{"mode": mode, "tags": tags},
+			}, token, 200), &management))
+		}
+		saveRule("limited", []string{"lab"})
+		api(t, ctx, httpClient, endpoint, "POST", "/runner/v1/poll", poll, registration.Token, 204)
+		setTags := func(tags []string) {
+			var devices []struct {
+				Name    string
+				Version string `json:"tag_version"`
+			}
+			must(t, json.Unmarshal(api(t, ctx, httpClient, endpoint, "GET", "/api/runners", nil, token, 200), &devices))
+			for _, d := range devices {
+				if d.Name == profile {
+					api(t, ctx, httpClient, endpoint, "PUT", "/api/runners/"+profile+"/tags", map[string]any{"version": d.Version, "tags": tags}, token, 200)
+					return
+				}
+			}
+			t.Fatal("paired runner missing")
+		}
+		setTags([]string{"lab"})
 		var grant run.ExternalGrant
 		must(t, json.Unmarshal(api(t, ctx, httpClient, endpoint, "POST", "/runner/v1/poll", poll, registration.Token, 200), &grant))
 		if grant.JobID != macJob.ID || grant.RunID != mac.ID {
@@ -122,6 +148,10 @@ jobs:
 			must(t, json.Unmarshal(api(t, ctx, httpClient, endpoint, "GET", "/api/github/authorization", nil, token, 200), &view))
 			return view.Repositories["test/project"].State == "authorized"
 		})
+		routing := api(t, ctx, httpClient, endpoint, "GET", "/api/runner-routing?runner="+profile+"&profile=macos-arm64", nil, token, 200)
+		if !strings.Contains(string(routing), `"tags":["lab"]`) || !strings.Contains(string(routing), `"reason":"busy"`) {
+			t.Fatalf("routing after restart: %s", routing)
+		}
 		poll["job_id"] = macJob.ID
 		api(t, ctx, httpClient, endpoint, "POST", "/runner/v1/renew", poll, registration.Token, 200)
 		if job := get(t, mac.ID).Jobs[0]; job.State != run.Running || job.RunnerID != profile || job.AttemptID == "" || job.PodUID != "" {
@@ -185,7 +215,9 @@ jobs:
 			t.Fatalf("portable job should run on the available Runner: %+v", job)
 		}
 
-		api(t, ctx, httpClient, endpoint, "PUT", "/api/runners/"+profile+"/pause", map[string]bool{"paused": true}, token, 200)
+		// A ready but untagged runner must not hold up the Pod fallback.
+		setTags([]string{})
+		api(t, ctx, httpClient, endpoint, "POST", "/runner/v1/poll", map[string]string{"attempt": "frja_" + strings.Repeat("e", 64)}, replacement.Token, 204)
 		fallback := create(t, portable)
 		waitFor(t, ctx, "portable job executed in a real fallback Pod", func() bool {
 			job := get(t, fallback.ID).Jobs[0]
@@ -194,5 +226,6 @@ jobs:
 			}
 			return job.State == run.Succeeded && job.PodUID != "" && job.Profile == "homelab" && job.RunnerID == ""
 		})
+		saveRule("inherit", nil)
 	})
 }
